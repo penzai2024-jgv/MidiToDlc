@@ -1,0 +1,15 @@
+# Compilados
+app/
+bin/
+obj/
+
+# Entorno de Python (se recrea con "Instalar audio a MIDI.bat")
+.venv/
+__pycache__/
+
+# Archivos de prueba, con audio protegido por derechos de autor
+TEST/
+
+# Herramientas locales
+.arena/
+.claude/

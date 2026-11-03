@@ -1,0 +1,434 @@
+/// Interfaz web local (http://localhost:5178) para subir el MIDI y el audio.
+module MidiToDlc.WebUi
+
+open System
+open System.IO
+open System.Threading.Tasks
+open Microsoft.AspNetCore.Builder
+open Microsoft.AspNetCore.Hosting
+open Microsoft.AspNetCore.Http
+open Microsoft.AspNetCore.Http.Features
+open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.FileProviders
+open Microsoft.Extensions.Hosting
+open Microsoft.Extensions.Logging
+open MidiToDlc.Tuning
+
+let outputRoot =
+    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Rocksmith CDLC")
+
+let private jobsRoot = Path.Combine(Path.GetTempPath(), "MidiToDlc")
+
+let private saveUpload (dir: string) (file: IFormFile) =
+    let path = Path.Combine(dir, Path.GetFileName(file.FileName))
+    use stream = File.Create(path)
+    file.CopyTo(stream)
+    path
+
+let private newJobDir () =
+    let dir = Path.Combine(jobsRoot, Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory(dir).FullName
+
+let private field (form: IFormCollection) (name: string) (fallback: string) =
+    match form.TryGetValue name with
+    | true, v when not (String.IsNullOrWhiteSpace(string v)) -> (string v).Trim()
+    | _ -> fallback
+
+let private status () =
+    let wwise = try Some(Rocksmith2014.Audio.Wwise.getCLIPath ()) with _ -> None
+    {| wwise = Option.toObj wwise
+       rocksmithDlc = Option.toObj (DlcBuilder.tryFindRocksmithDlcFolder ())
+       outputDir = outputRoot
+       audioToMidi = AudioToMidi.isAvailable ()
+       tunings = presets |> List.map (fun (k, n, t) -> {| key = k; name = n; offsets = t |}) |}
+
+/// Guarda todos los MIDI subidos (campo "midi", puede venir varias veces) en la carpeta del trabajo.
+let private saveMidis (dir: string) (form: IFormCollection) =
+    form.Files.GetFiles("midi")
+    |> Seq.mapi (fun i file ->
+        let path = Path.Combine(dir, $"%d{i}_%s{Path.GetFileName(file.FileName)}")
+        use stream = File.Create(path)
+        file.CopyTo(stream)
+        path)
+    |> Seq.toList
+
+let private partJson (p: MidiReader.Part) =
+    {| id = p.Id
+       name = p.Name
+       notes = p.Notes.Length
+       minPitch = p.MinPitch
+       maxPitch = p.MaxPitch
+       looksLikeBass = p.LooksLikeBass
+       program = Option.toNullable p.Program
+       channel = p.Channel
+       // [inicio ms, duración ms, tono, intensidad]
+       events =
+        p.Notes
+        |> Array.map (fun n -> [| round n.TimeMs; round (n.EndMs - n.TimeMs); float n.Pitch; float n.Velocity |]) |}
+
+let private tracks (ctx: HttpContext) : Task<IResult> =
+    task {
+        let! form = ctx.Request.ReadFormAsync()
+        let paths = saveMidis (newJobDir ()) form
+
+        if paths.IsEmpty then
+            return Results.BadRequest {| error = "Falta el archivo MIDI." |}
+        else
+            try
+                return
+                    Results.Ok(
+                        paths
+                        |> List.mapi (fun i path ->
+                            let song = MidiReader.load path
+                            {| file = i
+                               fileName = Path.GetFileName(path).Substring(string(i).Length + 1)
+                               beats =
+                                MidiReader.beats song.TempoMap (song.LastNoteEndMs + 4000.0)
+                                |> List.map (fun b -> [| round b.TimeMs; (if b.IsDownbeat then 1.0 else 0.0); float b.Tick |])
+                               ticksPerQuarter = MidiReader.ticksPerQuarter song.TempoMap
+                               key =
+                                song.KeySignature
+                                |> Option.map (fun (fifths, minor) -> box {| fifths = fifths; minor = minor |})
+                                |> Option.toObj
+                               parts = song.Parts |> List.map partJson
+                               drums = song.Drums |> List.map partJson |}))
+            with e ->
+                return Results.BadRequest {| error = $"No se pudo leer el MIDI: %s{e.Message}" |}
+    }
+
+let rec private errorMessages (ex: exn) =
+    [ yield ex.Message
+      if not (isNull ex.InnerException) then yield! errorMessages ex.InnerException ]
+
+/// Lee la lista de pistas que manda la página: [{ file, part, instrument, tuning }].
+let private parseArrangements (json: string) (midiPaths: string list) : DlcBuilder.ArrangementRequest list =
+    use doc = Text.Json.JsonDocument.Parse(json)
+    [ for el in doc.RootElement.EnumerateArray() do
+          let str (name: string) =
+              match el.TryGetProperty(name) with
+              | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString()
+              | true, v when v.ValueKind = Text.Json.JsonValueKind.Number -> v.GetRawText()
+              | _ -> ""
+
+          let fileIndex = match Int32.TryParse(str "file") with | true, i -> i | _ -> 0
+          let instrument = parseInstrument (str "instrument")
+
+          yield
+              { MidiPath = midiPaths[min fileIndex (midiPaths.Length - 1)]
+                PartId = Some(str "part") |> Option.filter ((<>) "")
+                Instrument = instrument
+                Tuning = tryFindPreset (str "tuning") |> Option.defaultValue (Array.zeroCreate 6) } ]
+
+/// Digita las pistas marcadas igual que al exportar, sin crear nada, para mostrar la tablatura.
+let private preview (ctx: HttpContext) : Task<IResult> =
+    task {
+        let! form = ctx.Request.ReadFormAsync()
+        let dir = newJobDir ()
+        try
+            try
+                let midiPaths = saveMidis dir form
+                if midiPaths.IsEmpty then failwith "Falta el archivo MIDI."
+                let songs = midiPaths |> List.map (fun p -> p, MidiReader.load p) |> Map.ofList
+                return
+                    Results.Ok
+                        {| ok = true
+                           arrangements =
+                            parseArrangements (field form "arrangements" "[]") midiPaths
+                            |> List.map (fun arr ->
+                                let part, octaveDown, events = DlcBuilder.fretPart songs[arr.MidiPath] arr
+                                {| partName = part.Name
+                                   octaveDown = octaveDown
+                                   midiNotes = part.Notes.Length
+                                   openStrings = openStrings arr.Instrument arr.Tuning
+                                   // [inicio ms, duración ms, cuerda, traste, tono]
+                                   notes =
+                                    events
+                                    |> List.collect (fun e -> e.Notes)
+                                    |> List.map (fun n -> [| round n.TimeMs; round (n.EndMs - n.TimeMs); float n.String; float n.Fret; float n.Pitch |]) |}) |}
+            with e ->
+                return Results.Ok {| ok = false; error = String.Join("\n", errorMessages e |> List.distinct) |}
+        finally
+            try Directory.Delete(dir, true) with _ -> ()
+    }
+
+let private buildHandler (ctx: HttpContext) : Task<IResult> =
+    task {
+        let! form = ctx.Request.ReadFormAsync()
+        let audio = form.Files.GetFile("audio")
+
+        if form.Files.GetFiles("midi").Count = 0 || isNull audio then
+            return Results.BadRequest {| error = "Sube el MIDI y el audio." |}
+        else
+            try
+                let dir = newJobDir ()
+                let midiPaths = saveMidis dir form
+                let audioPath = saveUpload dir audio
+                let art = form.Files.GetFile("art") |> Option.ofObj |> Option.map (saveUpload dir)
+                Directory.CreateDirectory(outputRoot) |> ignore
+
+                let request: DlcBuilder.Request =
+                    { Arrangements = parseArrangements (field form "arrangements" "[]") midiPaths
+                      AudioPath = audioPath
+                      Title = field form "title" (Path.GetFileNameWithoutExtension audio.FileName)
+                      Artist = field form "artist" "Artista"
+                      Album = field form "album" "Custom"
+                      Year = (match Int32.TryParse(field form "year" "") with | true, y -> y | _ -> DateTime.Now.Year)
+                      Charter = field form "charter" "MidiToDlc"
+                      OffsetMs = (match Double.TryParse(field form "offset" "0", Globalization.CultureInfo.InvariantCulture) with | true, v -> v | _ -> 0.0)
+                      AlbumArtPath = art
+                      OutputDir = outputRoot
+                      WwiseConsolePath = None
+                      GenerateDD = field form "dd" "true" = "true"
+                      CopyToRocksmith = field form "copy" "false" = "true" }
+
+                let! result = DlcBuilder.build request (fun m -> printfn "%s" m) |> Async.StartAsTask
+                return
+                    Results.Ok
+                        {| ok = result.PsarcPath.IsSome
+                           psarc = Option.toObj result.PsarcPath
+                           download = result.PsarcPath |> Option.map (fun p -> "/api/download?file=" + Uri.EscapeDataString(Path.GetFileName p)) |> Option.toObj
+                           copiedTo = Option.toObj result.CopiedTo
+                           offsetMs = request.OffsetMs
+                           xml = result.XmlPaths
+                           log = result.Log |}
+            with e ->
+                return Results.Ok {| ok = false; error = String.Join("\n", errorMessages e |> List.distinct) |}
+    }
+
+/// Separa guitarra y bajo del audio y genera su MIDI. Guarda todo en Documentos\Rocksmith CDLC\<audio>_auto.
+let private audioToMidi (ctx: HttpContext) : Task<IResult> =
+    task {
+        let! form = ctx.Request.ReadFormAsync()
+        match form.Files.GetFile("audio") with
+        | null -> return Results.BadRequest {| error = "Sube primero el audio." |}
+        | audio ->
+            let log = ResizeArray<string>()
+            try
+                let audioPath = saveUpload (newJobDir ()) audio
+                let name = Text.RegularExpressions.Regex.Replace(Path.GetFileNameWithoutExtension(audio.FileName), @"[^\w\-]+", "_")
+                let outDir = Path.Combine(outputRoot, name + "_auto")
+                let say (m: string) = log.Add m; printfn "%s" m
+                let bpm =
+                    match Double.TryParse(field form "bpm" "", Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture) with
+                    | true, v when v > 0.0 -> Some v
+                    | _ -> None
+                let! result = AudioToMidi.generate audioPath outDir bpm say |> Async.StartAsTask
+                return
+                    Results.Ok
+                        {| ok = true
+                           midiName = Path.GetFileName result.MidiPath
+                           midiUrl = "/api/midi?file=" + Uri.EscapeDataString(Path.GetRelativePath(outputRoot, result.MidiPath))
+                           folder = outDir
+                           guitarNotes = result.GuitarNotes
+                           bassNotes = result.BassNotes
+                           tempo = result.Tempo
+                           log = log |}
+            with e ->
+                return Results.Ok {| ok = false; error = String.Join("\n", errorMessages e |> List.distinct); log = log |}
+    }
+
+/// Mide el desfase entre el primer MIDI subido y el audio.
+let private detectOffset (ctx: HttpContext) : Task<IResult> =
+    task {
+        let! form = ctx.Request.ReadFormAsync()
+        let audio = form.Files.GetFile("audio")
+
+        if form.Files.GetFiles("midi").Count = 0 || isNull audio then
+            return Results.BadRequest {| error = "Sube el MIDI y el audio." |}
+        else
+            try
+                let dir = newJobDir ()
+                let midi = saveMidis dir form |> List.head
+                let audioPath = saveUpload dir audio
+                let! result = AudioToMidi.detectOffset midi audioPath (fun m -> printfn "%s" m) |> Async.StartAsTask
+                return
+                    Results.Ok
+                        {| ok = true
+                           offsetMs = result.OffsetMs
+                           spreadMs = result.SpreadMs
+                           steady = result.Steady
+                           sections = result.SectionCount
+                           confirmed = result.Confirmed |}
+            with e ->
+                return Results.Ok {| ok = false; error = String.Join("\n", errorMessages e |> List.distinct) |}
+    }
+
+/// Devuelve un MIDI generado (solo dentro de la carpeta de salida).
+let private midiFile (ctx: HttpContext) : IResult =
+    let path = Path.GetFullPath(Path.Combine(outputRoot, string ctx.Request.Query["file"]))
+    if path.StartsWith(Path.GetFullPath(outputRoot) + string Path.DirectorySeparatorChar) && path.EndsWith(".mid") && File.Exists path then
+        Results.File(path, "audio/midi", Path.GetFileName path)
+    else
+        Results.NotFound()
+
+let private download (ctx: HttpContext) : IResult =
+    let name = Path.GetFileName(string ctx.Request.Query["file"])
+    let path = Path.Combine(outputRoot, name)
+    if name.EndsWith(".psarc") && File.Exists path then
+        Results.File(path, "application/octet-stream", name)
+    else
+        Results.NotFound()
+
+// Biblioteca
+let private songJson (song: Library.Song) =
+    {| id = song.Id
+       title = song.Title
+       artist = song.Artist
+       midiNames = song.MidiNames
+       audioName = Option.toObj song.AudioName
+       artName = Option.toObj song.ArtName
+       settings = song.Settings
+       updatedAt = song.UpdatedAt |}
+
+let private routeSong (ctx: HttpContext) =
+    Library.tryFind (string ctx.Request.RouteValues["id"])
+
+let private songs (_: HttpContext) : IResult =
+    Results.Ok(Library.list () |> List.map songJson)
+
+/// Guarda los MIDI recién cargados, o encuentra la canción si ya estaba.
+let private registerSong (ctx: HttpContext) : Task<IResult> =
+    task {
+        let! form = ctx.Request.ReadFormAsync()
+        let dir = newJobDir ()
+        try
+            let paths = saveMidis dir form
+            if paths.IsEmpty then
+                return Results.BadRequest {| error = "Falta el archivo MIDI." |}
+            else
+                let names = form.Files.GetFiles("midi") |> Seq.map (fun f -> Path.GetFileName f.FileName) |> Seq.toList
+                let song, isNew = Library.register (List.zip paths names)
+                return Results.Ok {| song = songJson song; isNew = isNew |}
+        finally
+            try Directory.Delete(dir, true) with _ -> ()
+    }
+
+let private saveSongSettings (ctx: HttpContext) : Task<IResult> =
+    task {
+        use reader = new StreamReader(ctx.Request.Body)
+        let! body = reader.ReadToEndAsync()
+        use doc = Text.Json.JsonDocument.Parse(body)
+        let text (name: string) = doc.RootElement.GetProperty(name).GetString()
+        let saved =
+            Library.saveSettings
+                (string ctx.Request.RouteValues["id"])
+                (text "title")
+                (text "artist")
+                (doc.RootElement.GetProperty("settings").GetRawText())
+        return if saved then Results.Ok {| ok = true |} else Results.NotFound()
+    }
+
+let private validAsset (kind: string) = kind = "audio" || kind = "art"
+
+let private saveSongAsset (ctx: HttpContext) : Task<IResult> =
+    task {
+        let kind = string ctx.Request.RouteValues["kind"]
+        let! form = ctx.Request.ReadFormAsync()
+        match routeSong ctx, form.Files.GetFile("file") with
+        | Some song, file when validAsset kind && not (isNull file) ->
+            Library.saveAsset song kind (Path.GetFileName file.FileName) file.CopyTo
+            return Results.Ok {| song = songJson (Library.tryFind song.Id).Value |}
+        | _ ->
+            return Results.NotFound()
+    }
+
+let private songFile (path: string option) : IResult =
+    match path with
+    | Some p when File.Exists p -> Results.File(p, "application/octet-stream")
+    | _ -> Results.NotFound()
+
+let private songMidi (ctx: HttpContext) : IResult =
+    let index = match Int32.TryParse(string ctx.Request.RouteValues["index"]) with | true, i -> i | _ -> -1
+    songFile (routeSong ctx |> Option.bind (fun song -> Library.midiPath song index))
+
+let private songAsset (ctx: HttpContext) : IResult =
+    let kind = string ctx.Request.RouteValues["kind"]
+    songFile (routeSong ctx |> Option.filter (fun _ -> validAsset kind) |> Option.bind (fun song -> Library.assetPath song kind))
+
+let private deleteSong (ctx: HttpContext) : IResult =
+    match routeSong ctx with
+    | Some song ->
+        Library.delete song
+        Results.Ok {| ok = true |}
+    | None -> Results.NotFound()
+
+// Canciones de Rocksmith (.psarc)
+let private psarcResultLimit = 100
+
+let private psarcSearch (ctx: HttpContext) : IResult =
+    let state = PsarcLibrary.ensureScan (string ctx.Request.Query["folder"])
+    let count, found = PsarcLibrary.search (string ctx.Request.Query["q"]) psarcResultLimit
+    Results.Ok
+        {| folder = state.Folder
+           scanning = state.Scanning
+           scanned = state.Done
+           total = state.Total
+           error = state.Error
+           count = count
+           songs =
+            found
+            |> Array.map (fun e ->
+                {| path = e.Path
+                   key = e.Key
+                   title = e.Title
+                   artist = e.Artist
+                   album = e.Album
+                   year = e.Year
+                   arrangements = e.Arrangements
+                   seconds = e.Seconds
+                   hasAudio = e.HasAudio |}) |}
+
+/// Solo abre lo que salió en la búsqueda: la ruta no puede apuntar a otra parte.
+let private psarcOpen (ctx: HttpContext) : Task<IResult> =
+    task {
+        use reader = new StreamReader(ctx.Request.Body)
+        let! body = reader.ReadToEndAsync()
+        use doc = Text.Json.JsonDocument.Parse(body)
+        let text (name: string) = doc.RootElement.GetProperty(name).GetString()
+        match PsarcLibrary.tryFindEntry (text "path") (text "key") with
+        | None -> return Results.NotFound {| error = "Esa canción ya no está en la búsqueda." |}
+        | Some entry ->
+            try
+                let! song, isNew, audioError = Task.Run(fun () -> PsarcLibrary.openEntry entry)
+                return Results.Ok {| song = songJson song; isNew = isNew; audioError = Option.toObj audioError |}
+            with e ->
+                return Results.BadRequest {| error = String.Join(" ", errorMessages e |> List.distinct) |}
+    }
+
+let run (port: int) (openBrowser: bool) =
+    let builder = WebApplication.CreateBuilder(WebApplicationOptions(ContentRootPath = AppContext.BaseDirectory))
+    builder.Logging.SetMinimumLevel(LogLevel.Warning) |> ignore
+    builder.WebHost.UseUrls($"http://localhost:%d{port}") |> ignore
+    builder.WebHost.ConfigureKestrel(fun o -> o.Limits.MaxRequestBodySize <- Nullable 2_000_000_000L) |> ignore
+    builder.Services.Configure<FormOptions>(fun (o: FormOptions) -> o.MultipartBodyLengthLimit <- 2_000_000_000L) |> ignore
+
+    let app = builder.Build()
+    let files = new PhysicalFileProvider(Path.Combine(AppContext.BaseDirectory, "wwwroot"))
+    app.UseDefaultFiles(DefaultFilesOptions(FileProvider = files)) |> ignore
+    app.UseStaticFiles(StaticFileOptions(FileProvider = files)) |> ignore
+
+    app.MapGet("/api/status", Func<obj>(fun () -> box (status ()))) |> ignore
+    app.MapPost("/api/tracks", Func<HttpContext, Task<IResult>>(tracks)) |> ignore
+    app.MapPost("/api/preview", Func<HttpContext, Task<IResult>>(preview)) |> ignore
+    app.MapPost("/api/build", Func<HttpContext, Task<IResult>>(buildHandler)) |> ignore
+    app.MapPost("/api/audio2midi", Func<HttpContext, Task<IResult>>(audioToMidi)) |> ignore
+    app.MapPost("/api/desfase", Func<HttpContext, Task<IResult>>(detectOffset)) |> ignore
+    app.MapGet("/api/midi", Func<HttpContext, IResult>(midiFile)) |> ignore
+    app.MapGet("/api/download", Func<HttpContext, IResult>(download)) |> ignore
+    app.MapGet("/api/songs", Func<HttpContext, IResult>(songs)) |> ignore
+    app.MapPost("/api/songs", Func<HttpContext, Task<IResult>>(registerSong)) |> ignore
+    app.MapPost("/api/songs/{id}/settings", Func<HttpContext, Task<IResult>>(saveSongSettings)) |> ignore
+    app.MapPost("/api/songs/{id}/files/{kind}", Func<HttpContext, Task<IResult>>(saveSongAsset)) |> ignore
+    app.MapGet("/api/songs/{id}/files/{kind}", Func<HttpContext, IResult>(songAsset)) |> ignore
+    app.MapGet("/api/songs/{id}/midi/{index}", Func<HttpContext, IResult>(songMidi)) |> ignore
+    app.MapDelete("/api/songs/{id}", Func<HttpContext, IResult>(deleteSong)) |> ignore
+    app.MapGet("/api/psarc", Func<HttpContext, IResult>(psarcSearch)) |> ignore
+    app.MapPost("/api/psarc/open", Func<HttpContext, Task<IResult>>(psarcOpen)) |> ignore
+
+    let url = $"http://localhost:%d{port}"
+    printfn "MidiToDlc abierto en %s  (cierra esta ventana para salir)" url
+    if openBrowser then
+        app.Lifetime.ApplicationStarted.Register(fun () ->
+            try Diagnostics.Process.Start(Diagnostics.ProcessStartInfo(url, UseShellExecute = true)) |> ignore
+            with _ -> ()) |> ignore
+    app.Run()

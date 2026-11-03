@@ -1,0 +1,350 @@
+/* Biblioteca: cada MIDI que se carga queda guardado con su audio y sus ajustes, para volver a abrirlo tal como quedó. */
+window.Library = (() => {
+  const SAVE_DELAY_MS = 800;
+  const PLAYING_SAVE_MS = 15000;
+  const DELETE_CONFIRM_MS = 4000;
+  const PSARC_POLL_MS = 1000;
+  const PSARC_TYPING_MS = 200;
+  const ASSETS = {
+    audio: { field: "audioName", label: "Este audio", saving: "Guardando el audio…" },
+    art: { field: "artName", label: "Esta portada", saving: "Guardando la portada…" },
+  };
+
+  let songs = [];
+  let current = null;                          // la canción abierta
+  const owners = { audio: null, art: null };   // de qué canción es el archivo elegido; null si se acaba de elegir
+  let filling = false;                         // el archivo lo pone la biblioteca, no la persona
+  let opening = false;
+  let loading = false;
+  let saveTimer = null;
+  let notice = null;                           // aviso para cuando la canción termine de abrirse
+  let psarcTimer = null;
+
+  const songName = (song) => song.title || song.midiNames[0].replace(/\.(mid|midi)$/i, "");
+
+  function setStatus(text, kind) {
+    $("libStatus").replaceChildren(text);
+    $("libStatus").className = "lib-status" + (kind ? " " + kind : "");
+  }
+
+  /* ---------- Lista ---------- */
+  function rowInfo(song) {
+    const settings = JSON.parse(song.settings);
+    const parts = [];
+    if (song.artist) parts.push(song.artist);
+    parts.push(song.audioName ? "con audio" : "sin audio");
+    if (settings.offset) parts.push(`desfase ${offsetText(settings.offset)}`);
+    return parts.join(" · ");
+  }
+
+  function deleteButton(song) {
+    const remove = document.createElement("button");
+    remove.type = "button"; remove.className = "btn mini"; remove.textContent = "Eliminar";
+    remove.setAttribute("aria-label", `Eliminar ${songName(song)}`);
+    let armed = null;
+    remove.addEventListener("click", async () => {
+      if (!armed) {
+        remove.textContent = "¿Seguro?";
+        armed = setTimeout(() => { armed = null; remove.textContent = "Eliminar"; }, DELETE_CONFIRM_MS);
+        return;
+      }
+      clearTimeout(armed);
+      await fetch(`/api/songs/${song.id}`, { method: "DELETE" });
+      if (current?.id === song.id) current = null;
+      setStatus(`Se eliminó «${songName(song)}» de la biblioteca. Tus archivos originales y los .psarc no se tocan.`);
+      await refresh();
+    });
+    return remove;
+  }
+
+  function render() {
+    $("library").hidden = false;
+    const box = $("libList");
+    $("libEmpty").hidden = songs.length > 0;
+    box.replaceChildren(...songs.map(song => {
+      const row = document.createElement("div");
+      row.className = "lib-row" + (song.id === current?.id ? " open" : "");
+      const info = document.createElement("div");
+      info.className = "lib-info";
+      const name = document.createElement("div");
+      name.className = "lib-name"; name.textContent = songName(song); name.title = songName(song);
+      const sub = document.createElement("div");
+      sub.className = "lib-sub"; sub.textContent = rowInfo(song);
+      info.append(name, sub);
+      const open = document.createElement("button");
+      open.type = "button"; open.className = "btn mini"; open.textContent = song.id === current?.id ? "Abierta" : "Abrir";
+      open.disabled = song.id === current?.id;
+      open.setAttribute("aria-label", `Abrir ${songName(song)}`);
+      open.addEventListener("click", () => openSong(song));
+      row.append(info, open, deleteButton(song));
+      return row;
+    }));
+  }
+
+  async function refresh() {
+    songs = await (await fetch("/api/songs")).json();
+    render();
+  }
+
+  function remember(song) {
+    current = song;
+    const i = songs.findIndex(s => s.id === song.id);
+    if (i >= 0) songs[i] = song; else songs.unshift(song);
+    render();
+  }
+
+  /* ---------- Archivos ---------- */
+  function fillInput(id, files) {
+    const dt = new DataTransfer();
+    files.forEach(f => dt.items.add(f));
+    filling = true;
+    $(id).files = dt.files;
+    $(id).dispatchEvent(new Event("change"));
+    filling = false;
+  }
+
+  async function fetchFile(url, name) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Falta el archivo ${name} en la biblioteca.`);
+    // Con poco espacio libre en el disco, blob() falla en archivos grandes; arrayBuffer() usa la memoria
+    return new File([await res.arrayBuffer()], name);
+  }
+
+  async function loadAsset(kind, song) {
+    const name = song[ASSETS[kind].field];
+    fillInput(kind, name ? [await fetchFile(`/api/songs/${song.id}/files/${kind}`, name)] : []);
+    owners[kind] = song.id;
+  }
+
+  async function storeAsset(kind) {
+    const file = $(kind).files[0];
+    const song = current;
+    setStatus(ASSETS[kind].saving);
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`/api/songs/${song.id}/files/${kind}`, { method: "POST", body: fd });
+    if (!res.ok) { setStatus(`No se pudo guardar ${file.name}.`, "warn"); return; }
+    const saved = (await res.json()).song;
+    owners[kind] = saved.id;
+    if (current?.id === saved.id) remember(saved);
+    setStatus(`Guardado en «${songName(saved)}».`);
+  }
+
+  /* Un archivo nuevo con una canción abierta puede ser para otra: lo que ya está guardado no se reemplaza sin preguntar */
+  function assetPicked(kind) {
+    if (filling) return;
+    owners[kind] = null;
+    if (!$(kind).files.length || !current) return;
+    if (!current[ASSETS[kind].field]) { storeAsset(kind); return; }
+    const keep = document.createElement("button");
+    keep.type = "button"; keep.className = "btn mini"; keep.textContent = "Guardarlo en esta canción";
+    keep.addEventListener("click", () => storeAsset(kind));
+    const text = document.createElement("span");
+    text.textContent = `${ASSETS[kind].label} aún no reemplaza al de «${songName(current)}». Si es de otra canción, carga su MIDI.`;
+    $("libStatus").replaceChildren(text, keep);
+    $("libStatus").className = "lib-status";
+  }
+
+  /* ---------- Cargar y guardar ---------- */
+  /* Registra los MIDI recién leídos y deja el formulario con esa canción. Devuelve sus ajustes, si los tiene */
+  async function adopt(files) {
+    const previous = current;
+    current = null;   // si falla, lo que venga después no se puede guardar en la canción anterior
+    const fresh = (kind) => $(kind).files.length > 0 && owners[kind] === null;
+    const fd = new FormData();
+    files.forEach(f => fd.append("midi", f));
+    const res = await fetch("/api/songs", { method: "POST", body: fd });
+    if (!res.ok) throw new Error("No se pudo guardar en la biblioteca.");
+    const { song, isNew } = await res.json();
+    remember(song);
+    const switching = previous && previous.id !== song.id;
+    if (isNew && switching) resetForm(fresh("audio"));
+    if (!isNew) { $("title").value = song.title; $("artist").value = song.artist; }
+    // Si falla un archivo la canción se abre igual: sus ajustes no se pueden perder por eso
+    const failed = [];
+    for (const kind of Object.keys(ASSETS)) {
+      try {
+        if (fresh(kind)) await storeAsset(kind);
+        else if (owners[kind] !== song.id) await loadAsset(kind, song);
+      } catch (e) {
+        failed.push(`${ASSETS[kind].label}: ${e.message}`);
+      }
+    }
+    if (failed.length) setStatus(`No se pudo cargar. ${failed.join(" ")}`, "warn");
+    else if (notice) setStatus(notice, "warn");
+    else setStatus(isNew ? `«${$("title").value || songName(current)}» quedó guardada en tu biblioteca.` : `Abierta «${songName(current)}», con tus ajustes.`);
+    notice = null;
+    const settings = JSON.parse(song.settings);
+    return settings.arrangements ? settings : null;
+  }
+
+  /* Una canción nueva no hereda lo que se ajustó para la anterior. El título se queda si viene del audio que se acaba de elegir */
+  function resetForm(keepTitle) {
+    if (!keepTitle) { $("title").value = ""; $("artist").value = ""; }
+    $("album").value = "Custom"; $("year").value = new Date().getFullYear(); $("bpm").value = ""; $("dd").checked = true;
+    ARRS.forEach(a => { $("tuning-" + a.key).selectedIndex = 0; });
+    $("offset").value = 0;
+    $("offset").dispatchEvent(new Event("input"));
+  }
+
+  function restoreForm(saved) {
+    ["album", "year", "charter", "bpm"].forEach(id => { if (saved[id] != null) $(id).value = saved[id]; });
+    $("dd").checked = saved.dd !== false;
+    ARRS.forEach(a => {
+      const arr = saved.arrangements[a.key];
+      if (!arr) return;
+      if (arr.tuning) { addCustomTuning(arr.tuning); $("tuning-" + a.key).value = arr.tuning; }
+      if (arr.part) $("part-" + a.key).value = arr.part;
+      $("use-" + a.key).checked = arr.on && !!$("part-" + a.key).value;
+    });
+    syncArrs();
+    $("offset").value = saved.offset || 0;
+    $("offset").dispatchEvent(new Event("input"));
+  }
+
+  function settings() {
+    return {
+      offset: Number($("offset").value) || 0,
+      album: $("album").value, year: $("year").value, charter: $("charter").value, bpm: $("bpm").value,
+      dd: $("dd").checked,
+      arrangements: Object.fromEntries(ARRS.map(a => [a.key, {
+        on: $("use-" + a.key).checked, part: $("part-" + a.key).value, tuning: $("tuning-" + a.key).value,
+      }])),
+      preview: window.Preview.getState(),
+    };
+  }
+
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    if (!current || !parts.length || loading) return;
+    const song = { ...current, title: $("title").value.trim(), artist: $("artist").value.trim(), settings: JSON.stringify(settings()) };
+    current = song;
+    const i = songs.findIndex(s => s.id === song.id);
+    if (i >= 0) {
+      const changed = rowInfo(songs[i]) !== rowInfo(song) || songName(songs[i]) !== songName(song);
+      songs[i] = song;
+      if (changed) render();
+    }
+    // keepalive: tiene que llegar aunque se esté cerrando la página
+    fetch(`/api/songs/${song.id}/settings`, {
+      method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: song.title, artist: song.artist, settings: settings() }),
+    }).catch(() => setStatus("No se pudieron guardar los últimos ajustes. ¿Se cerró MidiToDlc?", "warn"));
+  }
+
+  function touch() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, SAVE_DELAY_MS);
+  }
+
+  /* Mientras se carga otro MIDI el formulario está a medias: guardarlo pisaría los ajustes de la canción */
+  function beforeLoad() {
+    save();
+    loading = true;
+  }
+
+  /* Ya está todo en su sitio: los valores por defecto del MIDI nuevo también se guardan */
+  function loaded() {
+    loading = false;
+    touch();
+    if (opening) {
+      opening = false;
+      $("previewBlock").scrollIntoView({ block: "start" });
+    }
+  }
+
+  async function openSong(song) {
+    save();
+    loading = true;
+    setStatus(`Abriendo «${songName(song)}»…`);
+    try {
+      const midis = await Promise.all(song.midiNames.map((name, i) => fetchFile(`/api/songs/${song.id}/midi/${i}`, name)));
+      // Si el audio falla, adopt lo vuelve a intentar y avisa; las notas y los ajustes se abren igual
+      for (const kind of Object.keys(ASSETS)) await loadAsset(kind, song).catch(() => { owners[kind] = null; fillInput(kind, []); });
+      opening = true;
+      fillInput("midi", midis);
+    } catch (e) {
+      opening = false;
+      loading = false;
+      setStatus(e.message, "warn");
+    }
+  }
+
+  /* ---------- Canciones de Rocksmith ---------- */
+  function psarcRow(entry) {
+    const row = document.createElement("div");
+    row.className = "lib-row psarc-row";
+    const info = document.createElement("div");
+    info.className = "lib-info";
+    const name = document.createElement("div");
+    name.className = "lib-name"; name.textContent = entry.title; name.title = entry.path;
+    const sub = document.createElement("div");
+    sub.className = "lib-sub";
+    const minutes = `${Math.floor(entry.seconds / 60)}:${String(Math.round(entry.seconds % 60)).padStart(2, "0")}`;
+    sub.textContent = [entry.artist, entry.album, entry.year || "", entry.arrangements.join(", "), entry.seconds ? minutes : "", entry.hasAudio ? "" : "sin audio"].filter(Boolean).join(" · ");
+    info.append(name, sub);
+    const open = document.createElement("button");
+    open.type = "button"; open.className = "btn mini"; open.textContent = "Abrir";
+    open.setAttribute("aria-label", `Abrir ${entry.title}`);
+    open.addEventListener("click", () => openPsarc(entry, open));
+    row.append(info, open);
+    return row;
+  }
+
+  async function psarcSearch() {
+    clearTimeout(psarcTimer);
+    const query = new URLSearchParams({ q: $("psarcQuery").value, folder: $("psarcFolder").value });
+    const data = await (await fetch(`/api/psarc?${query}`)).json();
+    if (!$("psarcFolder").value) $("psarcFolder").value = data.folder;
+    $("psarcList").replaceChildren(...data.songs.map(psarcRow));
+    if (data.error) $("psarcInfo").textContent = data.error;
+    else if (data.scanning) $("psarcInfo").textContent = `Leyendo la carpeta: ${data.scanned} de ${data.total} archivos.`;
+    else if (!data.count) $("psarcInfo").textContent = "No hay canciones que coincidan.";
+    else $("psarcInfo").textContent = data.count > data.songs.length ? `${data.count} canciones. Se ven las primeras ${data.songs.length}: escribe para buscar.` : `${data.count} ${data.count === 1 ? "canción" : "canciones"}.`;
+    if (data.scanning && $("psarcBox").open) psarcTimer = setTimeout(psarcSearch, PSARC_POLL_MS);
+  }
+
+  async function openPsarc(entry, button) {
+    button.disabled = true;
+    button.textContent = "Abriendo…";
+    setStatus(`Sacando las notas y el audio de «${entry.title}»…`);
+    try {
+      const res = await fetch("/api/psarc/open", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: entry.path, key: entry.key }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "No se pudo abrir la canción.");
+      if (data.audioError) notice = `«${entry.title}» se abrió sin audio: ${data.audioError}.`;
+      await openSong(data.song);
+    } catch (e) {
+      setStatus(`No se pudo abrir «${entry.title}». ${e.message}`, "warn");
+    }
+    button.disabled = false;
+    button.textContent = "Abrir";
+  }
+
+  function markAudioFresh() { owners.audio = null; }
+  const isFilling = () => filling;
+
+  function init() {
+    Object.keys(ASSETS).forEach(kind => $(kind).addEventListener("change", () => assetPicked(kind)));
+    // Casi todo se cambia con un clic o en un campo; las notas siguientes solo se guardan si ya hay una canción
+    ["input", "change", "click"].forEach(ev => $("form").addEventListener(ev, touch));
+    $("offset").addEventListener("input", touch);
+    setInterval(() => { if (window.Preview.isPlaying()) touch(); }, PLAYING_SAVE_MS);
+    window.addEventListener("pagehide", save);
+    $("libNew").addEventListener("click", () => { save(); location.reload(); });
+    refresh().catch(() => setStatus("No se pudo leer la biblioteca.", "warn"));
+    const search = () => psarcSearch().catch(() => { $("psarcInfo").textContent = "No se pudo buscar. ¿Se cerró MidiToDlc?"; });
+    $("psarcBox").addEventListener("toggle", () => { if ($("psarcBox").open) search(); });
+    $("psarcFolder").addEventListener("change", search);
+    let typing = null;
+    $("psarcQuery").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(search, PSARC_TYPING_MS); });
+  }
+
+  document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
+
+  return { adopt, restoreForm, beforeLoad, loaded, markAudioFresh, isFilling };
+})();

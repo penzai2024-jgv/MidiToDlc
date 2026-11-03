@@ -1,0 +1,257 @@
+"""Genera un MIDI de guitarra y bajo a partir del audio de una canción.
+
+1. Separa la guitarra y el bajo con Demucs (modelo htdemucs_6s).
+2. Transcribe cada pista a notas con Basic Pitch (Spotify).
+3. Detecta el pulso del audio con librosa y lo escribe como mapa de tempo,
+   para que los compases de Rocksmith caigan sobre la música.
+
+Uso: python audio2midi.py <audio> <carpeta_salida> [--stems guitar,bass]
+La última línea de la salida es un JSON con el resultado (la lee MidiToDlc).
+"""
+
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+
+TPQ = 480
+SAMPLE_RATE = 44100
+
+# Rango de frecuencias, umbrales de Basic Pitch y filtros de limpieza por instrumento.
+# Ajustados comparando con una transcripción hecha a mano (Quieren dinero, Los Prisioneros):
+# el bajo usa un umbral de ataque más sensible para no perder notas repetidas, y la guitarra
+# uno más estricto y máximo 3 notas a la vez para no llenarse de armónicos.
+STEM_SETTINGS = {
+    "guitar": {"min_hz": 70.0, "max_hz": 1400.0, "onset": 0.6, "frame": 0.4, "min_amp": 0.4,
+               "min_len": 0.06, "max_poly": 3, "name": "Guitarra", "program": 29, "channel": 0},
+    "bass": {"min_hz": 30.0, "max_hz": 400.0, "onset": 0.35, "frame": 0.3, "min_amp": 0.25,
+             "min_len": 0.06, "max_poly": 1, "name": "Bajo", "program": 33, "channel": 1},
+}
+
+
+def progress(msg):
+    print(f"PROGRESO: {msg}", flush=True)
+
+
+def load_audio(path):
+    import librosa
+    audio, _ = librosa.load(path, sr=SAMPLE_RATE, mono=False)
+    if audio.ndim == 1:
+        audio = np.stack([audio, audio])
+    return audio.astype(np.float32)
+
+
+def separate(audio, out_dir, wanted):
+    """Separa las pistas con Demucs y guarda las pedidas como WAV."""
+    import soundfile as sf
+    import torch
+    from demucs.apply import apply_model
+    from demucs.pretrained import get_model
+
+    progress("Cargando el modelo de separación (la primera vez se descarga, unos 80 MB)...")
+    model = get_model("htdemucs_6s")
+    model.eval()
+
+    wav = torch.from_numpy(audio)
+    ref = wav.mean(0)
+    mean, std = ref.mean(), ref.std() + 1e-8
+    wav = (wav - mean) / std
+
+    progress("Separando guitarra y bajo (tarda unos minutos)...")
+    torch.set_num_threads(max(1, os.cpu_count() or 1))
+    with torch.no_grad():
+        sources = apply_model(model, wav[None], device="cpu", shifts=1, split=True, overlap=0.25, progress=False)[0]
+    sources = sources * std + mean
+
+    paths = {}
+    for name, src in zip(model.sources, sources):
+        if name in wanted:
+            path = os.path.join(out_dir, f"{name}.wav")
+            sf.write(path, src.numpy().T, model.samplerate)
+            paths[name] = path
+    return paths
+
+
+def transcribe(stem, path):
+    """Convierte una pista separada en notas: lista de (inicio_s, fin_s, tono_midi, amplitud)."""
+    from basic_pitch import ICASSP_2022_MODEL_PATH
+    from basic_pitch.inference import predict
+
+    cfg = STEM_SETTINGS[stem]
+    _, _, events = predict(
+        path,
+        ICASSP_2022_MODEL_PATH,
+        onset_threshold=cfg["onset"],
+        frame_threshold=cfg["frame"],
+        minimum_note_length=cfg["min_len"] * 1000,
+        minimum_frequency=cfg["min_hz"],
+        maximum_frequency=cfg["max_hz"],
+        multiple_pitch_bends=False,
+        melodia_trick=True,
+    )
+    notes = [(float(s), float(e), int(p), float(a)) for s, e, p, a, *_ in events
+             if a >= cfg["min_amp"] and e - s >= cfg["min_len"]]
+    notes.sort(key=lambda n: (n[0], n[2]))
+    return limit_polyphony(notes, cfg["max_poly"])
+
+
+def limit_polyphony(notes, max_poly, window=0.05):
+    """Deja como mucho max_poly notas por ataque; con 1 (bajo) además corta las notas que se pisan."""
+    groups = []
+    for n in notes:
+        if groups and n[0] - groups[-1][0][0] <= window:
+            groups[-1].append(n)
+        else:
+            groups.append([n])
+
+    result = []
+    for g in groups:
+        g = sorted(g, key=lambda n: -n[3])[:max_poly]
+        result.extend(sorted(g, key=lambda n: n[2]))
+
+    if max_poly == 1:
+        for i in range(len(result) - 1):
+            s, e, p, a = result[i]
+            nxt = result[i + 1][0]
+            if e > nxt:
+                result[i] = (s, max(s + 0.03, nxt - 0.01), p, a)
+    return result
+
+
+def detect_beats(audio, bpm_hint=None):
+    """Tiempos de cada pulso (s), empezando en 0 y regulares hacia atrás desde el primer pulso detectado.
+    bpm_hint orienta la detección cuando el tempo sale al doble, a la mitad o en 2/3 del real."""
+    import librosa
+    mono = librosa.to_mono(audio)
+    extra = {"start_bpm": bpm_hint, "tightness": 400} if bpm_hint else {}
+    tempo, frames = librosa.beat.beat_track(y=mono, sr=SAMPLE_RATE, units="frames", **extra)
+    beats = librosa.frames_to_time(frames, sr=SAMPLE_RATE)
+    tempo = float(np.atleast_1d(tempo)[0]) or 120.0
+    if len(beats) < 2:
+        interval = 60.0 / tempo
+        length = audio.shape[1] / SAMPLE_RATE
+        return list(np.arange(0.0, length + interval, interval)), tempo
+
+    beats = list(beats)
+    interval = float(np.median(np.diff(beats[: min(len(beats), 16)])))
+    # Completar hacia atrás hasta el inicio del audio
+    while beats[0] - interval > 0.0:
+        beats.insert(0, beats[0] - interval)
+    # El primer pulso debe estar en 0: si el hueco es chico se une al primer pulso, si no es un pulso corto
+    if beats[0] > 0.5 * interval:
+        beats.insert(0, 0.0)
+    else:
+        beats[0] = 0.0
+    return beats, tempo
+
+
+def to_ticks(times, beats):
+    """Convierte segundos a ticks interpolando sobre la rejilla de pulsos (TPQ ticks por pulso)."""
+    beat_ticks = np.arange(len(beats)) * TPQ
+    times = np.asarray(times, dtype=float)
+    ticks = np.interp(times, beats, beat_ticks)
+    last_interval = beats[-1] - beats[-2]
+    after = times > beats[-1]
+    ticks[after] = beat_ticks[-1] + (times[after] - beats[-1]) / last_interval * TPQ
+    return np.round(ticks).astype(int)
+
+
+def write_midi(path, beats, tracks):
+    import mido
+
+    mid = mido.MidiFile(ticks_per_beat=TPQ)
+    meta = mido.MidiTrack()
+    mid.tracks.append(meta)
+    meta.append(mido.MetaMessage("track_name", name="Tempo", time=0))
+
+    # Compás: 4/4, con un compás corto al principio para que la primera nota caiga en un tiempo fuerte
+    all_starts = [n[0] for notes in tracks.values() for n in notes]
+    first_beat = int(np.searchsorted(beats, min(all_starts) - 0.05)) if all_starts else 0
+    pickup = first_beat % 4
+
+    events = []  # (tick, orden, mensaje)
+    if pickup:
+        events.append((0, 0, mido.MetaMessage("time_signature", numerator=pickup, denominator=4)))
+        events.append((pickup * TPQ, 0, mido.MetaMessage("time_signature", numerator=4, denominator=4)))
+    else:
+        events.append((0, 0, mido.MetaMessage("time_signature", numerator=4, denominator=4)))
+    for i in range(len(beats) - 1):
+        us = int(round((beats[i + 1] - beats[i]) * 1_000_000))
+        events.append((i * TPQ, 1, mido.MetaMessage("set_tempo", tempo=max(1, min(us, 16_777_215)))))
+    write_events(meta, events)
+
+    for stem, notes in tracks.items():
+        cfg = STEM_SETTINGS[stem]
+        track = mido.MidiTrack()
+        mid.tracks.append(track)
+        ch = cfg["channel"]
+        starts = to_ticks([n[0] for n in notes], beats) if notes else []
+        ends = to_ticks([n[1] for n in notes], beats) if notes else []
+        events = [(0, 0, mido.MetaMessage("track_name", name=cfg["name"])),
+                  (0, 1, mido.Message("program_change", program=cfg["program"], channel=ch))]
+        for (s, e, p, a), ts, te in zip(notes, starts, ends):
+            vel = int(max(30, min(127, a * 127)))
+            events.append((int(ts), 3, mido.Message("note_on", note=p, velocity=vel, channel=ch)))
+            events.append((int(max(te, ts + 1)), 2, mido.Message("note_off", note=p, velocity=0, channel=ch)))
+        write_events(track, events)
+
+    mid.save(path)
+
+
+def write_events(track, events):
+    import mido
+    events.sort(key=lambda x: (x[0], x[1]))
+    now = 0
+    for tick, _, msg in events:
+        track.append(msg.copy(time=tick - now))
+        now = tick
+    track.append(mido.MetaMessage("end_of_track", time=0))
+
+
+def main():
+    # MidiToDlc lee la salida como UTF-8 (python -I ignora PYTHONIOENCODING)
+    sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("audio")
+    parser.add_argument("out_dir")
+    parser.add_argument("--stems", default="guitar,bass")
+    parser.add_argument("--bpm", type=float, default=None, help="tempo aproximado de la canción (opcional)")
+    args = parser.parse_args()
+
+    wanted = [s for s in args.stems.split(",") if s in STEM_SETTINGS]
+    os.makedirs(args.out_dir, exist_ok=True)
+
+    progress("Leyendo el audio...")
+    audio = load_audio(args.audio)
+
+    stems = separate(audio, args.out_dir, wanted)
+
+    tracks = {}
+    for stem in wanted:
+        progress(f"Transcribiendo {STEM_SETTINGS[stem]['name'].lower()} a notas...")
+        tracks[stem] = transcribe(stem, stems[stem])
+
+    progress("Detectando el pulso de la canción...")
+    beats, tempo = detect_beats(audio, args.bpm)
+
+    base = os.path.splitext(os.path.basename(args.audio))[0]
+    midi_path = os.path.join(args.out_dir, f"{base}_auto.mid")
+    write_midi(midi_path, beats, tracks)
+    progress(f"MIDI generado: {midi_path}")
+
+    print(json.dumps({
+        "midi": midi_path,
+        "stems": stems,
+        "tempo": round(tempo, 1),
+        "notes": {k: len(v) for k, v in tracks.items()},
+    }, ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:  # el mensaje lo muestra MidiToDlc
+        print(json.dumps({"error": f"{type(e).__name__}: {e}"}, ensure_ascii=False), flush=True)
+        sys.exit(1)

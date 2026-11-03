@@ -1,0 +1,1056 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>MidiToDlc</title>
+<style>
+  :root {
+    --ground: #0c0d10; --panel: #15171c; --panel-2: #1d2027; --line: #2a2e37; --line-strong: #3d424d;
+    --ink: #eef0f4; --ink-2: #b3b9c4; --ink-3: #8c93a1;
+    /* Colores de cuerda de Rocksmith, de la 6ª (grave) a la 1ª (aguda) */
+    --s1: #e8453c; --s2: #f2c230; --s3: #3d91f2; --s4: #f28a2a; --s5: #3fc65d; --s6: #b862e8;
+    --go: #f2c230; --go-hover: #ffd54f; --go-ink: #17130a;
+    --ok: #52d47e; --warn: #f4a63c; --bad: #ff6f61;
+    --r: 6px;
+    --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --display: "Bahnschrift SemiCondensed", "Bahnschrift", "Segoe UI", sans-serif;
+    --mono: "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scrollbar-color: var(--line-strong) var(--ground); }
+  body {
+    margin: 0; color: var(--ink); font: 15px/1.5 var(--ui);
+    background: radial-gradient(1100px 520px at 50% -160px, #1f2330 0%, rgba(12,13,16,0) 70%), var(--ground);
+    background-color: var(--ground); min-height: 100vh;
+  }
+  ::selection { background: var(--go); color: var(--go-ink); }
+  :focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+  input, select, button { font: inherit; color: inherit; caret-color: var(--go); }
+  [hidden] { display: none !important; }
+
+  /* Cabecera */
+  .top { max-width: 920px; margin: 0 auto; padding: 28px 16px 18px; display: flex; gap: 16px;
+    align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .brand { display: flex; gap: 14px; align-items: center; }
+  .brand svg { flex: none; }
+  .name { font: 700 27px/1 var(--display); letter-spacing: .01em; }
+  .tag { color: var(--ink-3); font-size: 13px; margin-top: 4px; }
+  .pills { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px 5px 9px; border-radius: 99px;
+    background: var(--panel); border: 1px solid var(--line); font-size: 12.5px; color: var(--ink-2); cursor: default; }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .pill.no .dot { background: var(--warn); }
+  .pill.no { color: var(--ink); border-color: #5a4422; }
+
+  main { max-width: 920px; margin: 0 auto; padding: 0 16px 40px; }
+  .notice { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; margin-bottom: 14px;
+    border: 1px solid #5a4422; background: #1e1910; border-radius: var(--r); color: #f3dcb6; font-size: 14px; }
+  .notice svg { flex: none; margin-top: 2px; color: var(--warn); }
+
+  /* Bloques */
+  .block { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r);
+    padding: 22px 24px 24px; margin-bottom: 14px; }
+  h2 { font: 600 19px/1.2 var(--display); text-transform: uppercase; letter-spacing: .05em; margin: 0 0 4px; }
+  .intro { color: var(--ink-3); font-size: 13.5px; margin: 0 0 18px; }
+  h3 { font: 600 15px/1.3 var(--display); text-transform: uppercase; letter-spacing: .05em; margin: 0 0 6px; }
+
+  label.f { display: block; font-size: 12.5px; font-weight: 600; color: var(--ink-2); margin-bottom: 5px; }
+  .hint { color: var(--ink-3); font-size: 12.5px; margin-top: 5px; }
+  input[type=text], input[type=number], select {
+    width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 4px;
+    background: var(--ground); transition: border-color .15s; }
+  input[type=text]:hover, input[type=number]:hover, select:hover { border-color: #565c69; }
+  input[type=text]:focus, input[type=number]:focus, select:focus { border-color: var(--ink-2); }
+  input::placeholder { color: var(--ink-3); }
+  select { appearance: none; padding-right: 34px; cursor: pointer;
+    background: var(--ground) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23b3b9c4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center; }
+  select:disabled { cursor: not-allowed; color: var(--ink-3); }
+  input[type=number] { font-variant-numeric: tabular-nums; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .full { grid-column: 1 / -1; }
+
+  /* Zonas para soltar archivos */
+  .drop { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 4px;
+    min-height: 128px; padding: 18px 20px 18px 64px; border: 1.5px dashed var(--line-strong); border-radius: var(--r);
+    background: var(--ground); cursor: pointer; transition: border-color .15s, background-color .15s; }
+  .drop:hover, .drop.over { border-color: var(--ink-2); background: #111318; }
+  .drop:focus-within { outline: 2px solid var(--go); outline-offset: 2px; }
+  .drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+  .drop .ico { position: absolute; left: 20px; top: 50%; transform: translateY(-50%); color: var(--ink-3); }
+  .drop .t { font: 600 16px/1.2 var(--display); text-transform: uppercase; letter-spacing: .04em; }
+  .drop .d { color: var(--ink-3); font-size: 13px; }
+  .drop.has { border-style: solid; border-color: #2f5c3e; }
+  .drop.has .ico { color: var(--ok); }
+  .drop.has .d { color: var(--ink); word-break: break-word; }
+  .drop.small { min-height: 64px; padding-left: 52px; }
+  .drop.small .ico { left: 16px; }
+  .drop.small .t { font-size: 14px; }
+
+  .song { display: grid; grid-template-columns: 1.1fr 1fr; gap: 16px; }
+  .song .fields { display: grid; gap: 14px; align-content: start; }
+
+  .notes { display: grid; grid-template-columns: 1fr auto 1fr; gap: 18px; align-items: stretch; }
+  .or { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+    color: var(--ink-3); font: 600 13px var(--display); text-transform: uppercase; letter-spacing: .08em; }
+  .or::before, .or::after { content: ""; width: 1px; flex: 1; background: var(--line); }
+  .gen { display: flex; flex-direction: column; padding: 4px 0; }
+  .gen p { color: var(--ink-3); font-size: 13px; margin: 0 0 14px; }
+  .gen-row { display: flex; gap: 10px; margin-top: auto; }
+  .gen-row input { flex: 0 0 104px; }
+  .gen-msg { font-size: 13px; margin-top: 8px; min-height: 0; color: var(--warn); }
+  .gen-msg:empty { display: none; }
+
+  .sync { display: grid; grid-template-columns: 170px auto 1fr; gap: 16px; align-items: end;
+    margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .sync .btn.ghost { flex: none; }
+  .sync-msg { color: var(--ink-3); font-size: 13px; align-self: center; }
+  .sync-msg.good { color: var(--ok); }
+  .sync-msg.warn { color: var(--warn); }
+  .sync-msg.busy { color: var(--ink-2); display: flex; align-items: center; gap: 10px; }
+  .sync-time { flex: none; font: 600 15px var(--ui); font-variant-numeric: tabular-nums; color: var(--ink); }
+  .spinner { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--line-strong); border-top-color: var(--go); animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 50% { opacity: .25; } }
+  /* Sin movimiento en pantalla, pero tiene que seguir viéndose que está trabajando */
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: pulse 1.2s ease-in-out infinite; } }
+
+  /* Botones */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 4px;
+    cursor: pointer; font: 600 15px/1 var(--display); text-transform: uppercase; letter-spacing: .06em;
+    transition: background-color .15s, border-color .15s, color .15s; text-decoration: none; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn.ghost { flex: 1; height: 40px; padding: 0 16px; background: var(--panel-2); color: var(--ink);
+    border: 1px solid var(--line-strong); }
+  .btn.ghost:hover:not(:disabled) { border-color: var(--ink-2); }
+  .btn.go { height: 50px; padding: 0 30px; font-size: 17px; background: var(--go); color: var(--go-ink); }
+  .btn.go:hover:not(:disabled) { background: var(--go-hover); }
+
+  /* Arreglos */
+  .arrs { display: grid; }
+  .arr { display: grid; grid-template-columns: 190px 1fr 170px 150px; gap: 16px; align-items: center;
+    padding: 16px 0; border-top: 1px solid var(--line); }
+  .arr:first-child { border-top: 0; padding-top: 2px; }
+  .arr-on { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+  .badge { flex: none; width: 34px; height: 34px; border-radius: 5px; display: grid; place-items: center;
+    background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--c);
+    font: 700 16px var(--display); transition: background-color .15s, color .15s; }
+  .arr.on .badge { background: var(--c); color: #111; }
+  .arr-name { font: 600 16px/1.15 var(--display); text-transform: uppercase; letter-spacing: .04em; }
+  .arr-sub { display: block; color: var(--ink-3); font: 400 12.5px var(--ui); text-transform: none; letter-spacing: 0; }
+  .switch { appearance: none; flex: none; width: 36px; height: 20px; margin: 0; border-radius: 99px; position: relative;
+    background: var(--line-strong); cursor: pointer; transition: background-color .15s; }
+  .switch::before { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%;
+    background: var(--ink); transition: transform .2s cubic-bezier(.2,.8,.2,1); }
+  .switch:checked { background: var(--c); }
+  .switch:checked::before { transform: translateX(16px); background: #111; }
+  .arr:not(.on) .arr-pick, .arr:not(.on) .strings { opacity: .45; }
+  .arr .arr-pick label.f { display: none; }
+
+  .strings { display: grid; gap: 3px; }
+  .str { display: grid; grid-template-columns: 22px 26px 1fr; align-items: center; gap: 6px; height: 12px; }
+  .str small { font-size: 11.5px; line-height: 1; color: var(--ink-3); }
+  .str b { font: 600 12.5px/1 var(--display); color: var(--ink-3); text-align: right; }
+  .str b.alt { color: var(--go); }
+  .str i { height: var(--g); background: var(--sc); border-radius: 2px; }
+
+  /* Vista previa */
+  input[type=range] { accent-color: var(--go); cursor: pointer; margin: 0; }
+  .transport { display: flex; align-items: center; gap: 14px; }
+  .btn.play { flex: none; width: 46px; height: 46px; border-radius: 50%; background: var(--go); color: var(--go-ink); }
+  .btn.play:hover:not(:disabled) { background: var(--go-hover); }
+  .transport input[type=range] { flex: 1; min-width: 0; }
+  .pv-time { flex: none; font: 600 14px var(--ui); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+  .mix { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; margin-top: 14px; }
+  .mix-item { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+  .mix-item input { width: 90px; }
+  .nudge { display: flex; align-items: center; gap: 5px; margin-left: auto; font-size: 13px; color: var(--ink-2); }
+  .nudge > span { margin-right: 4px; }
+  .btn.mini { height: 30px; min-width: 40px; padding: 0 8px; font: 600 13px var(--ui); letter-spacing: 0; background: var(--panel-2);
+    color: var(--ink); border: 1px solid var(--line-strong); }
+  .btn.mini:hover:not(:disabled) { border-color: var(--ink-2); }
+  .btn.mini[aria-pressed=true] { background: var(--ink); color: var(--ground); border-color: var(--ink); }
+  .pv-offset { min-width: 76px; text-align: center; font: 600 14px var(--ui); font-variant-numeric: tabular-nums; color: var(--ink); }
+  .pv-msg { font-size: 13px; color: var(--ink-3); margin-top: 10px; }
+  .pv-msg:empty { display: none; }
+  .pv-msg.warn { color: var(--warn); }
+  .now { margin-top: 18px; }
+  .now-title { font: 600 13px var(--display); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); margin-bottom: 8px; }
+  .now-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; max-height: 240px; overflow: auto; }
+  .now-help { margin-left: 8px; font: 400 12.5px var(--ui); text-transform: none; letter-spacing: 0; }
+  .now-btns { display: flex; gap: 3px; }
+  .now-btns .btn.mini { width: 24px; min-width: 24px; height: 22px; padding: 0; font-size: 12px; }
+  .pos { margin: 10px 0; }
+  .pos-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .pos-head .now-title { margin: 0; }
+  .pos-head .hint { margin: 0; }
+  .pos-canvas { display: block; width: 100%; height: 130px; background: var(--ground); border: 1px solid var(--line); border-radius: 4px; }
+  .now-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; align-items: center; min-width: 0; padding: 6px 10px; background: var(--ground); border: 1px solid var(--line); border-left: 3px solid var(--c); border-radius: 3px; }
+  .now-item.silent { opacity: .45; }
+  .now-name { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .now-notes { grid-column: 1 / -1; min-height: 34px; display: flex; flex-wrap: wrap; gap: 0 10px; font: 600 15px var(--ui); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+  .now-item.on .now-notes { color: var(--ink); }
+  .piano-canvas { display: block; width: 100%; height: 560px; background: var(--ground); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+  .note { display: inline-grid; line-height: 1.15; }
+  .note small { font-size: 12px; font-weight: 500; color: var(--ink-2); }
+  .lib-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .lib-list { display: grid; gap: 6px; max-height: 300px; overflow: auto; margin-top: 12px; }
+  .lib-list:empty { display: none; }
+  .lib-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px 10px; background: var(--ground); border: 1px solid var(--line); border-radius: 3px; }
+  .lib-row.open { border-left: 3px solid var(--go); }
+  .lib-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-sub { font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .psarc { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .psarc summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+  .psarc-fields { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; margin-top: 10px; }
+  .psarc-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .lib-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--ink-2); }
+  .lib-status:empty { display: none; }
+  .lib-status.warn { color: var(--go); }
+  .tabs { display: flex; gap: 4px; margin-top: 18px; border-bottom: 1px solid var(--line); }
+  .tab { appearance: none; background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 10px 14px;
+    cursor: pointer; color: var(--ink-3); font: 600 15px var(--display); text-transform: uppercase; letter-spacing: .05em; }
+  .tab:hover { color: var(--ink); }
+  .tab[aria-selected=true] { color: var(--ink); border-bottom-color: var(--go); }
+  .tracks-head, .tab-head { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px 0 10px; }
+  .tracks-head .hint, .tab-head .hint { margin: 0; }
+  .zoom { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+  .zoom select { width: auto; height: 32px; font-size: 13px; }
+  .track { display: grid; grid-template-columns: 210px 1fr; gap: 12px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+  .track-info { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; min-width: 0; }
+  .track-name { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track-sub { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .track-btns { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 4px; }
+  .track-btns .btn.mini { min-width: 30px; width: 30px; padding: 0; }
+  .track canvas { display: block; width: 100%; height: 50px; background: var(--ground); border-radius: 3px; cursor: pointer; }
+  .track.silent canvas { opacity: .4; }
+  .arr-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .arr-tabs .btn.mini { min-width: 70px; font: 600 14px var(--display); text-transform: uppercase; letter-spacing: .04em; }
+  .arr-tabs .btn.mini.track-tab { min-width: 0; max-width: 190px; display: inline-block; font: 600 13px var(--ui); text-transform: none; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #panelTab .tab-head { display: grid; grid-template-columns: minmax(0, 1fr) 220px; }
+  #pvArrs { grid-column: 1; grid-row: 1; }
+  #pvTabInfo { grid-column: 1; grid-row: 2; }
+  .tab-now { grid-column: 2; grid-row: 1 / span 2; }
+  .tab-now .now-notes { font-size: 20px; min-height: 42px; }
+  .arr-sep { align-self: center; margin-left: 8px; font-size: 12px; color: var(--ink-3); }
+  .tab-canvas { display: block; width: 100%; height: 230px; background: var(--ground); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+
+  .score { max-height: 560px; overflow: auto; contain: inline-size; background: var(--ground); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
+  .score svg { display: block; }
+  .score .abcjs-note, .score .abcjs-rest { cursor: pointer; }
+  #pvScoreSource { max-width: 100%; min-width: 0; }
+  .score .abcjs-playing, .score .abcjs-playing path { fill: var(--go); stroke: var(--go); }
+
+  /* Más opciones */
+  details.block { padding: 0; }
+  details.block > summary { list-style: none; cursor: pointer; padding: 18px 24px; display: flex; align-items: baseline;
+    gap: 14px; flex-wrap: wrap; }
+  details.block > summary::-webkit-details-marker { display: none; }
+  details.block > summary h2 { margin: 0; font-size: 16px; }
+  details.block > summary span { color: var(--ink-3); font-size: 13px; }
+  details.block > summary::after { content: ""; margin-left: auto; width: 9px; height: 9px; border-right: 1.6px solid var(--ink-2);
+    border-bottom: 1.6px solid var(--ink-2); transform: rotate(45deg) translateY(-3px); transition: transform .2s; }
+  details[open].block > summary::after { transform: rotate(-135deg) translateY(-1px); }
+  details.block .inner { padding: 4px 24px 24px; }
+  .check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; cursor: pointer; }
+  .check input { accent-color: var(--go); width: 16px; height: 16px; margin: 2px 0 0; flex: none; cursor: pointer; }
+  .check input:disabled + span { color: var(--ink-3); }
+  .path { color: var(--ink-3); font: 12px/1.5 var(--mono); word-break: break-all; }
+
+  /* Barra para crear */
+  .bar { position: sticky; bottom: 0; z-index: 2; margin: 18px -16px 0; padding: 14px 16px;
+    background: #0f1014; border-top: 1px solid var(--line); box-shadow: 0 -10px 28px rgba(0,0,0,.45);
+    display: flex; gap: 18px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .bar-player { flex: 1 0 100%; display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); min-width: 0; }
+  .bar-player[hidden] { display: none; }
+  .bar-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; }
+  .tool { appearance: none; flex: none; display: grid; justify-items: center; gap: 2px; min-width: 54px; padding: 4px 3px; background: none; border: 1px solid transparent; border-radius: 4px; color: var(--ink-2); font: 500 11.5px var(--ui); font-variant-numeric: tabular-nums; cursor: pointer; }
+  .tool:hover:not(:disabled) { background: var(--panel-2); color: var(--ink); }
+  .tool:disabled { opacity: .4; cursor: default; }
+  .tool[aria-pressed=true], .tool[aria-expanded=true] { background: var(--panel-2); border-color: var(--go); color: var(--go); }
+  .tool svg { display: block; }
+  .bar-controls .btn.play { width: 42px; height: 42px; margin: 0 6px; }
+  .source { flex: none; display: flex; margin-right: 8px; border: 1px solid var(--line-strong); border-radius: 4px; overflow: hidden; }
+  .source button { appearance: none; padding: 6px 9px; background: none; border: 0; color: var(--ink-3); font: 600 12px var(--ui); cursor: pointer; }
+  .source button[aria-pressed=true] { background: var(--ink); color: var(--ground); }
+  .bar-chord { flex: none; min-width: 140px; font: 600 14px var(--ui); color: var(--go); }
+  .bar-chord[hidden] { display: none; }
+  .bar-seek { display: flex; align-items: center; gap: 10px; }
+  .bar-seek input[type=range] { flex: 1; min-width: 0; }
+  .pop { position: absolute; left: 16px; bottom: 100%; z-index: 3; width: min(360px, calc(100% - 32px)); max-height: 55vh; overflow: auto; margin-bottom: 6px; padding: 12px; background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.5); }
+  .pop[hidden] { display: none; }
+  .pop-title { margin-bottom: 8px; font: 600 13px var(--display); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); }
+  .pop-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .pop-row + .pop-row { margin-top: 8px; }
+  .pop-track { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 3px 0 3px 8px; border-left: 3px solid var(--c); }
+  .pop-track + .pop-track { margin-top: 4px; }
+  .pop-track > button:first-child { appearance: none; min-width: 0; padding: 4px; background: none; border: 0; border-radius: 3px; color: var(--ink); font: 500 13.5px var(--ui); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .pop-track > button:first-child[aria-current=true] { color: var(--go); font-weight: 700; }
+  .pop-track .now-btns .btn.mini { min-width: 30px; width: 30px; }
+  .pop input[type=range] { width: 100%; }
+  .bar-info { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; min-width: 0; }
+  .summary { font: 600 15px var(--display); text-transform: uppercase; letter-spacing: .04em; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .summary .chip { padding: 2px 8px; border-radius: 3px; background: var(--c); color: #111; font-size: 13px; }
+  .summary .none { color: var(--ink-3); }
+  .bar-offset { font: 400 13.5px var(--ui); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+  .bar-go { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .msg { color: var(--warn); font-size: 13.5px; max-width: 320px; }
+  .msg:empty { display: none; }
+
+  /* Resultado */
+  .result { margin-top: 18px; scroll-margin-top: 16px; }
+  .work { display: grid; gap: 18px; }
+  .work-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .work-head strong { font: 600 18px var(--display); text-transform: uppercase; letter-spacing: .04em; }
+  .clock { font: 600 17px var(--ui); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+  .work p { margin: 0; color: var(--ink-3); font-size: 13.5px; }
+  .highway { display: grid; gap: 7px; padding: 14px 0; border-radius: var(--r); background: var(--ground);
+    border: 1px solid var(--line); overflow: hidden; }
+  .lane { position: relative; height: 10px; }
+  .lane::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: var(--g); background: var(--sc); opacity: .55; }
+  .lane span { position: absolute; top: 0; left: 100%; width: 22px; height: 10px; border-radius: 3px; background: var(--sc);
+    box-shadow: 0 1px 3px rgba(0,0,0,.6); animation: run var(--t) linear infinite; animation-delay: var(--d); }
+  @keyframes run { from { left: 100%; } to { left: -30px; } }
+  @media (prefers-reduced-motion: reduce) {
+    .lane span { animation: none; left: var(--x); }
+  }
+
+  .done { display: grid; gap: 14px; }
+  .done-head { display: flex; gap: 14px; align-items: center; }
+  .done-head .mark { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+    background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .done.bad .mark { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+  .done-head strong { display: block; font: 600 20px/1.2 var(--display); text-transform: uppercase; letter-spacing: .04em; }
+  .done-head span { color: var(--ink-3); font-size: 13.5px; }
+  .done .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .btn.dl { height: 44px; padding: 0 22px; background: var(--go); color: var(--go-ink); }
+  .btn.dl:hover { background: var(--go-hover); }
+  .where { display: grid; gap: 2px; font-size: 13.5px; }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--ground); border: 1px solid var(--line);
+    border-radius: 4px; padding: 12px 14px; font: 12px/1.6 var(--mono); color: var(--ink-2); margin: 8px 0 0;
+    max-height: 320px; overflow: auto; }
+  .done details summary { cursor: pointer; color: var(--ink-2); font-size: 13.5px; }
+
+  @media (max-width: 780px) {
+    .song, .grid, .sync, .track { grid-template-columns: 1fr; }
+    .now-list { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: 340px; }
+    .bar-controls { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: thin; }
+    .bar-offset, .summary { display: none; }
+    #barPlay { order: -1; margin-left: 0; }
+    .tabs { flex-wrap: wrap; }
+    .tab { padding: 8px 10px; white-space: nowrap; }
+    .piano-canvas { height: 460px; }
+    #panelTab .tab-head { grid-template-columns: minmax(0, 1fr); }
+    #pvArrs, #pvTabInfo, .tab-now { grid-column: 1; grid-row: auto; }
+    .nudge { margin-left: 0; }
+    .notes { grid-template-columns: 1fr; gap: 12px; }
+    .or { flex-direction: row; }
+    .or::before, .or::after { width: auto; height: 1px; flex: 1; }
+    .arr { grid-template-columns: 1fr 1fr; gap: 12px; }
+    .arr-on { grid-column: 1 / -1; }
+    .arr .arr-pick label.f { display: block; }
+    .arr .arr-pick.part { grid-column: 1 / -1; }
+    .arr .tuning-view { align-self: end; padding-bottom: 4px; }
+    .block { padding: 18px 16px 20px; }
+    .psarc-fields { grid-template-columns: minmax(0, 1fr); }
+    details.block > summary { padding: 16px; }
+    details.block .inner { padding: 4px 16px 20px; }
+    .bar-go { width: 100%; }
+    .btn.go { flex: 1; }
+  }
+  /* Al imprimir solo sale la partitura, en negro sobre blanco */
+  @media print {
+    html, body { background: #fff !important; }
+    body * { visibility: hidden; }
+    #pvScore, #pvScore * { visibility: visible; }
+    #previewBlock, #panelScore, form, main { position: static !important; border: 0 !important; background: none !important; box-shadow: none !important; }
+    #pvScore { position: absolute; left: 0; top: 0; width: 100%; max-height: none; overflow: visible; background: #fff; border: 0; padding: 0; contain: none; }
+    #pvScore svg * { fill: #000 !important; }
+    #pvScore svg [stroke]:not([stroke=none]) { stroke: #000 !important; }
+    #pvScore .abcjs-playing, #pvScore .abcjs-playing path { fill: #000 !important; stroke: none !important; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg width="42" height="42" viewBox="0 0 42 42" aria-hidden="true">
+      <rect width="42" height="42" rx="7" fill="#15171c" stroke="#2a2e37"/>
+      <g stroke-linecap="round">
+        <path d="M8 10.5h26" stroke="#e8453c" stroke-width="2.6"/>
+        <path d="M8 15h26" stroke="#f2c230" stroke-width="2.3"/>
+        <path d="M8 19.5h26" stroke="#3d91f2" stroke-width="2"/>
+        <path d="M8 24h26" stroke="#f28a2a" stroke-width="1.7"/>
+        <path d="M8 28.5h26" stroke="#3fc65d" stroke-width="1.4"/>
+        <path d="M8 33h26" stroke="#b862e8" stroke-width="1.2"/>
+      </g>
+      <rect x="22" y="12.6" width="8" height="4.8" rx="1.5" fill="#f2c230"/>
+      <rect x="12" y="21.6" width="8" height="4.8" rx="1.5" fill="#f28a2a"/>
+    </svg>
+    <div>
+      <div class="name">MidiToDlc</div>
+      <div class="tag">MIDI + audio → canción para Rocksmith 2014</div>
+    </div>
+  </div>
+  <ul class="pills" id="status" aria-label="Estado de las herramientas"><li class="pill">Revisando…</li></ul>
+</header>
+
+<main>
+  <div id="notices"></div>
+
+  <section class="block" id="library" aria-labelledby="h-library" hidden>
+    <div class="lib-head">
+      <h2 id="h-library">Mis canciones</h2>
+      <button type="button" id="libNew" class="btn mini">Nueva canción</button>
+    </div>
+    <p class="intro">Cada canción que cargas queda guardada con su audio y tus ajustes: desfase, arreglos, pistas silenciadas, volúmenes y el punto donde ibas.</p>
+    <p class="hint" id="libEmpty">Todavía no hay ninguna. Sube un MIDI y aparecerá aquí.</p>
+    <div class="lib-list" id="libList"></div>
+    <details class="psarc" id="psarcBox">
+      <summary>Buscar en mis canciones de Rocksmith (.psarc)</summary>
+      <p class="hint">Abrir una la pasa a Mis canciones con sus notas y su audio. El paquete original no se toca. La tablatura se recalcula con la digitación automática, así que puede no ser la original.</p>
+      <div class="psarc-fields">
+        <div><label class="f" for="psarcQuery">Buscar</label><input type="text" id="psarcQuery" placeholder="Artista, canción o álbum" autocomplete="off"></div>
+        <div><label class="f" for="psarcFolder">Carpeta</label><input type="text" id="psarcFolder" autocomplete="off" spellcheck="false"></div>
+      </div>
+      <p class="hint" id="psarcInfo" role="status"></p>
+      <div class="lib-list" id="psarcList"></div>
+    </details>
+    <div class="lib-status" id="libStatus" role="status"></div>
+  </section>
+
+  <form id="form" novalidate>
+    <section class="block" aria-labelledby="h-song">
+      <h2 id="h-song">Canción</h2>
+      <p class="intro">El audio que va a sonar en Rocksmith, y cómo se va a llamar la canción.</p>
+      <div class="song">
+        <label class="drop" id="dropAudio">
+          <input type="file" id="audio" name="audio" accept=".mp3,.wav,.ogg,.flac" aria-describedby="audioName">
+          <svg class="ico" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          <span class="t">Audio de la canción</span>
+          <span class="d" id="audioName">Arrastra aquí un mp3, wav, ogg o flac, o haz clic para elegirlo</span>
+        </label>
+        <div class="fields">
+          <div><label class="f" for="title">Título</label><input type="text" id="title" name="title" autocomplete="off"></div>
+          <div><label class="f" for="artist">Artista</label><input type="text" id="artist" name="artist" autocomplete="off"></div>
+          <label class="drop small" id="dropArt">
+            <input type="file" id="art" name="art" accept="image/*" aria-describedby="artName">
+            <svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+            <span class="t">Portada <span style="text-transform:none; font-weight:400; color:var(--ink-3)">(opcional)</span></span>
+            <span class="d" id="artName">Si no pones una, se crea una con el título</span>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" aria-labelledby="h-notes">
+      <h2 id="h-notes">Notas</h2>
+      <p class="intro">Sube el MIDI de la canción, o genéralo a partir del audio.</p>
+      <div class="notes">
+        <label class="drop" id="dropMidi">
+          <input type="file" id="midi" name="midi" accept=".mid,.midi" multiple aria-describedby="midiName">
+          <svg class="ico" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 5v8M10 5v8M14 5v8M18 5v8"/></svg>
+          <span class="t">MIDI (.mid)</span>
+          <span class="d" id="midiName">Uno con todas las pistas, o varios: por ejemplo uno de guitarra y otro de bajo</span>
+        </label>
+        <div class="or" aria-hidden="true">o</div>
+        <div class="gen">
+          <h3>Generarlo desde el audio</h3>
+          <p id="autoHint">Separa la guitarra y el bajo del audio y los pasa a notas. Tarda varios minutos y sale un borrador que conviene revisar. Si sabes el tempo, escríbelo: ayuda a que los compases queden bien.</p>
+          <div class="gen-row">
+            <input type="number" id="bpm" min="40" max="260" step="1" placeholder="BPM" aria-label="Tempo aproximado en BPM (opcional)">
+            <button type="button" id="auto" class="btn ghost">Generar MIDI</button>
+          </div>
+          <div class="gen-msg" id="autoMsg" role="status"></div>
+        </div>
+      </div>
+      <div class="sync">
+        <div class="sync-field">
+          <label class="f" for="offset">Desfase de las notas (ms)</label>
+          <input type="number" id="offset" name="offset" value="0" step="10">
+        </div>
+        <button type="button" id="detect" class="btn ghost">Detectar desfase</button>
+        <div class="sync-msg" id="detectMsg" role="status">Hazlo si el audio no es el que salió de ese MIDI, como la grabación original de la canción. Si las notas llegan antes que la música, el número es positivo; si llegan tarde, negativo.</div>
+      </div>
+    </section>
+
+    <section class="block" aria-labelledby="h-arrs">
+      <h2 id="h-arrs">Arreglos</h2>
+      <p class="intro">Cada arreglo que actives sale como una ruta distinta dentro del mismo paquete.</p>
+      <div id="arrs" class="arrs"></div>
+    </section>
+
+    <section class="block" id="previewBlock" aria-labelledby="h-preview" hidden>
+      <h2 id="h-preview">Vista previa</h2>
+      <p class="intro">Escucha y revisa la canción antes de exportarla. El desfase que dejes aquí es el mismo de arriba y es el que llevará la canción al crearla.</p>
+
+      <div class="transport">
+        <button type="button" id="pvPlay" class="btn play" aria-label="Reproducir">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path id="pvPlayIcon" d="M3 1.5v13l11-6.5z" fill="currentColor"/></svg>
+        </button>
+        <input type="range" id="pvSeek" min="0" max="1000" value="0" step="1" aria-label="Posición en la canción">
+        <span class="pv-time" id="pvTime">0:00 / 0:00</span>
+      </div>
+
+      <div class="mix">
+        <label class="mix-item"><span>Audio</span><input type="range" id="pvAudioVol" min="0" max="100" value="80"></label>
+        <label class="mix-item"><span>Notas</span><input type="range" id="pvNotesVol" min="0" max="100" value="60"></label>
+        <label class="check"><input type="checkbox" id="pvClick"><span>Clic en cada nota</span></label>
+        <div class="nudge" role="group" aria-label="Ajustar el desfase">
+          <span>Desfase</span>
+          <button type="button" class="btn mini" data-nudge="-50">−50</button>
+          <button type="button" class="btn mini" data-nudge="-10">−10</button>
+          <output id="pvOffset" class="pv-offset">0 ms</output>
+          <button type="button" class="btn mini" data-nudge="10">+10</button>
+          <button type="button" class="btn mini" data-nudge="50">+50</button>
+        </div>
+      </div>
+      <div class="pv-msg" id="pvMsg" role="status"></div>
+
+      <div class="now" role="group" aria-labelledby="pvNowTitle">
+        <div class="now-title" id="pvNowTitle">Notas del MIDI en este momento <span class="now-help">S deja sonar solo esa pista; M la silencia, en cualquier pestaña.</span></div>
+        <div class="now-list" id="pvNowList"></div>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="Qué revisar">
+        <button type="button" role="tab" class="tab" id="tabTracks" aria-selected="true" aria-controls="panelTracks">Pistas del MIDI</button>
+        <button type="button" role="tab" class="tab" id="tabTab" aria-selected="false" aria-controls="panelTab">Tablatura</button>
+        <button type="button" role="tab" class="tab" id="tabScore" aria-selected="false" aria-controls="panelScore">Partitura</button>
+        <button type="button" role="tab" class="tab" id="tabPiano" aria-selected="false" aria-controls="panelPiano">Piano</button>
+      </div>
+
+      <div id="panelTracks" role="tabpanel" aria-labelledby="tabTracks">
+        <div class="tracks-head">
+          <span class="hint">S deja sonar solo esa pista; M la silencia. La batería se oye aquí, pero no se exporta como arreglo.</span>
+          <label class="zoom">Ver
+            <select id="pvZoom" aria-label="Cuánto de la canción se ve">
+              <option value="0">Toda la canción</option>
+              <option value="30">30 s</option>
+              <option value="10">10 s</option>
+            </select>
+          </label>
+        </div>
+        <div id="pvTracks" class="tracks"></div>
+      </div>
+
+      <div id="panelTab" role="tabpanel" aria-labelledby="tabTab" hidden>
+        <div class="tab-head">
+          <div id="pvArrs" class="arr-tabs" role="group" aria-label="Qué tablatura ver"></div>
+          <div class="now-item tab-now" id="pvTabNow" hidden>
+            <div class="now-name" id="pvTabNowName"></div>
+            <div class="now-notes" id="pvTabNowNotes">–</div>
+          </div>
+          <span class="hint" id="pvTabInfo"></span>
+        </div>
+        <canvas id="pvTabCanvas" class="tab-canvas" height="230" role="img" aria-label="Tablatura: cuerda y traste de cada nota"></canvas>
+        <div id="pvPosTab"></div>
+      </div>
+
+      <div id="panelScore" role="tabpanel" aria-labelledby="tabScore" hidden>
+        <div class="tab-head">
+          <label class="zoom">Ver
+            <select id="pvScoreSource" aria-label="Qué pista mostrar en la partitura"></select>
+          </label>
+          <span class="hint" id="pvScoreInfo"></span>
+        </div>
+        <div id="pvPosScore"></div>
+        <div id="pvScore" class="score"></div>
+      </div>
+
+      <div id="panelPiano" role="tabpanel" aria-labelledby="tabPiano" hidden>
+        <div class="tracks-head">
+          <span class="hint">Cada color es un instrumento, como en las tarjetas de arriba. Con M lo quitas y con S dejas solo ese. Haz clic en una nota que viene cayendo para saltar a ella.</span>
+          <label class="zoom">Ver
+            <select id="pvPianoSource" aria-label="Qué pistas mostrar en el piano"></select>
+          </label>
+        </div>
+        <canvas id="pvPianoCanvas" class="piano-canvas" role="img" aria-label="Notas que caen sobre el teclado hasta la tecla que se toca"></canvas>
+      </div>
+
+      <div class="pos" id="pvPos" hidden>
+        <div class="pos-head">
+          <span class="now-title">Posición</span>
+          <div class="arr-tabs" role="group" aria-label="Cómo ver la posición">
+            <button type="button" class="btn mini" data-pos="fret" aria-pressed="false">Mástil</button>
+            <button type="button" class="btn mini" data-pos="keys" aria-pressed="false">Teclado</button>
+          </div>
+          <span class="hint" id="pvPosInfo"></span>
+        </div>
+        <canvas id="pvPosCanvas" class="pos-canvas" role="img" aria-label="Dónde se tocan las notas que suenan en este momento"></canvas>
+      </div>
+    </section>
+
+    <details class="block">
+      <summary><h2>Más opciones</h2><span>Álbum, año, autor y niveles de dificultad</span></summary>
+      <div class="inner grid">
+        <div><label class="f" for="album">Álbum</label><input type="text" id="album" name="album" value="Custom"></div>
+        <div><label class="f" for="year">Año</label><input type="number" id="year" name="year"></div>
+        <div><label class="f" for="charter">Tu nombre (autor)</label><input type="text" id="charter" name="charter" value="MidiToDlc"></div>
+        <div class="full">
+          <label class="check"><input type="checkbox" id="dd" checked><span>Crear niveles de dificultad (Dynamic Difficulty)</span></label>
+        </div>
+        <div class="full hint" id="outDir"></div>
+      </div>
+    </details>
+
+    <div class="bar">
+      <div class="bar-player" id="barPlayer" hidden>
+        <div class="pop" id="popTracks" hidden>
+          <div class="pop-title">Pistas</div>
+          <div id="barTrackList"></div>
+        </div>
+        <div class="pop" id="popSpeed" hidden>
+          <div class="pop-title">Velocidad: <span id="barSpeedValue">100%</span></div>
+          <input type="range" id="barSpeedRange" min="25" max="150" step="5" value="100" aria-label="Velocidad de reproducción">
+          <div class="pop-row">
+            <button type="button" class="btn mini" data-speed="50">50%</button>
+            <button type="button" class="btn mini" data-speed="75">75%</button>
+            <button type="button" class="btn mini" data-speed="100">100%</button>
+          </div>
+        </div>
+        <div class="pop" id="popLoop" hidden>
+          <div class="pop-title">Bucle: <span id="barLoopValue">sin marcar</span></div>
+          <div class="pop-row">
+            <button type="button" class="btn mini" id="loopBar">Este compás</button>
+            <button type="button" class="btn mini" id="loopA">Inicio aquí</button>
+            <button type="button" class="btn mini" id="loopB">Fin aquí</button>
+            <button type="button" class="btn mini" id="loopClear">Quitar</button>
+          </div>
+        </div>
+        <div class="bar-controls" role="toolbar" aria-label="Reproducción">
+          <button type="button" class="tool" id="barTracks" aria-haspopup="true" aria-expanded="false" title="Pistas (T)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Pistas</span></button>
+          <button type="button" class="tool" id="barSpeed" aria-haspopup="true" aria-expanded="false" title="Velocidad (S)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 18a9 9 0 1 1 16 0"/><path d="M12 14l4-5"/></svg><span id="barSpeedLabel">100%</span></button>
+          <button type="button" class="tool" id="barLoop" aria-haspopup="true" aria-expanded="false" title="Bucle (L)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 12V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 12v3a3 3 0 0 1-3 3H3"/></svg><span id="barLoopLabel">Bucle</span></button>
+          <button type="button" class="tool" id="barStart" title="Ir al inicio (Retroceso)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="5" width="3" height="14" rx="1"/><path d="M20 5v14L9 12z"/></svg><span>Inicio</span></button>
+          <button type="button" class="btn play" id="barPlay" aria-label="Reproducir" title="Reproducir o pausar (Espacio)">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path id="barPlayIcon" d="M3 1.5v13l11-6.5z" fill="currentColor"/></svg></button>
+          <div class="source" role="group" aria-label="Qué se oye" title="Audio original, ambos o solo las notas (V)">
+            <button type="button" data-source="audio" aria-pressed="false">Orig.</button>
+            <button type="button" data-source="both" aria-pressed="true">Ambos</button>
+            <button type="button" data-source="notes" aria-pressed="false">Sínt.</button>
+          </div>
+          <button type="button" class="tool" id="barSolo" aria-pressed="false" title="Solo la pista actual (Alt+M)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="2" y="14" width="5" height="7" rx="2"/><rect x="17" y="14" width="5" height="7" rx="2"/></svg><span>Solo</span></button>
+          <button type="button" class="tool" id="barMute" aria-pressed="false" title="Silenciar la pista actual (M)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/></svg><span>Silenciar</span></button>
+          <button type="button" class="tool" id="barCount" aria-pressed="false" title="Compás de entrada (C)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg><span>Entrada</span></button>
+          <button type="button" class="tool" id="barMetro" aria-pressed="false" title="Metrónomo (N)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l4 18H5z"/><path d="M12 15l6-8M7 17h10"/></svg><span>Metrónomo</span></button>
+          <button type="button" class="tool" id="barChords" aria-pressed="false" title="Mostrar el acorde que suena (A)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>Acordes</span></button>
+          <button type="button" class="tool" id="barPrint" title="Imprimir la partitura (P)" disabled>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/></svg><span>Imprimir</span></button>
+        </div>
+        <div class="bar-seek">
+          <div class="bar-chord" id="barChord" title="Estimado con las notas de las pistas que suenan" hidden>–</div>
+          <input type="range" id="barSeek" min="0" max="1000" value="0" step="1" aria-label="Posición en la canción">
+          <span class="pv-time" id="barTime">0:00 / 0:00</span>
+        </div>
+      </div>
+      <div class="bar-info">
+        <div class="summary" id="summary"></div>
+        <div class="bar-offset" id="barOffset"></div>
+        <label class="check"><input type="checkbox" id="copy"><span id="copyLabel">Copiar directo a la carpeta dlc de Rocksmith</span></label>
+      </div>
+      <div class="bar-go">
+        <div class="msg" id="msg" role="status" aria-live="polite"></div>
+        <button type="submit" id="go" class="btn go">Crear canción</button>
+      </div>
+    </div>
+  </form>
+
+  <section class="block result" id="result" hidden aria-live="polite">
+    <div id="resultBody"></div>
+  </section>
+</main>
+
+<script src="vendor/abcjs-basic-min.js" defer></script>
+<script src="score.js" defer></script>
+<script src="preview.js" defer></script>
+<script src="library.js" defer></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ARRS = [
+  { key: "lead", name: "Lead", sub: "Guitarra principal", letter: "L", color: "var(--s1)" },
+  { key: "rhythm", name: "Rhythm", sub: "Guitarra rítmica", letter: "R", color: "var(--s5)" },
+  { key: "bass", name: "Bass", sub: "Bajo", letter: "B", color: "var(--s3)" },
+];
+const NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B"];
+const LATIN_NAMES = ["Do", "Do#", "Re", "Mib", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "Sib", "Si"];
+const OPEN = { guitar: [40, 45, 50, 55, 59, 64], bass: [28, 33, 38, 43] };
+const GAUGE = [3.2, 2.7, 2.3, 1.9, 1.5, 1.2];
+let tunings = [];
+let parts = [];
+let autoAvailable = false;
+
+const icons = {
+  ok: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
+  bad: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 7v6M12 17h.01"/></svg>`,
+  warn: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>`,
+  dl: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>`,
+};
+
+/* Cuerdas al aire con la afinación, de la grave (arriba, como en Rocksmith) a la aguda */
+function stringsHtml(key, tuningKey) {
+  const base = key === "bass" ? OPEN.bass : OPEN.guitar;
+  const offs = (tunings.find(t => t.key === tuningKey) || {}).offsets || [];
+  const pitches = base.map((p, i) => (p + (offs[i] || 0) + 120) % 12);
+  const label = `Cuerdas al aire: ${pitches.map(p => `${NOTE_NAMES[p]} (${LATIN_NAMES[p]})`).join(" ")}`;
+  return `<div class="strings" role="img" aria-label="${label}">` + pitches.map((p, i) =>
+    `<div class="str" style="--sc:var(--s${i + 1}); --g:${GAUGE[i] + (key === "bass" ? .6 : 0)}px">` +
+    `<b class="${offs[i] ? "alt" : ""}">${NOTE_NAMES[p]}</b><small>${LATIN_NAMES[p]}</small><i></i></div>`).join("") + `</div>`;
+}
+
+/* Las afinaciones que no están en la lista, como las de un .psarc, llegan escritas con sus semitonos */
+function addCustomTuning(key) {
+  if (!key.startsWith("custom:") || tunings.some(t => t.key === key)) return;
+  const offsets = key.slice("custom:".length).split(",").map(Number);
+  const name = `Propia (${offsets.join(" ")})`;
+  tunings.push({ key, name, offsets });
+  ARRS.forEach(a => $("tuning-" + a.key).add(new Option(name, key)));
+}
+
+function renderArrs() {
+  const prev = Object.fromEntries(ARRS.map(a => [a.key, {
+    on: $("use-" + a.key)?.checked, tuning: $("tuning-" + a.key)?.value,
+  }]));
+  const opts = parts.length
+    ? parts.map(p => `<option value="${p.file}|${esc(p.id)}">${esc(p.label)}</option>`).join("")
+    : `<option value="">Primero sube o genera el MIDI</option>`;
+  const tuningOpts = tunings.map(t => `<option value="${t.key}">${esc(t.name)}</option>`).join("");
+  $("arrs").innerHTML = ARRS.map(a => `
+    <div class="arr" id="arr-${a.key}" style="--c:${a.color}">
+      <label class="arr-on">
+        <input type="checkbox" class="switch" id="use-${a.key}" aria-describedby="sub-${a.key}">
+        <span class="badge" aria-hidden="true">${a.letter}</span>
+        <span class="arr-name">${a.name}<span class="arr-sub" id="sub-${a.key}">${a.sub}</span></span>
+      </label>
+      <div class="arr-pick part"><label class="f" for="part-${a.key}">Pista del MIDI</label>
+        <select id="part-${a.key}" aria-label="Pista del MIDI para ${a.name}" ${parts.length ? "" : "disabled"}>${opts}</select></div>
+      <div class="arr-pick"><label class="f" for="tuning-${a.key}">Afinación</label>
+        <select id="tuning-${a.key}" aria-label="Afinación de ${a.name}">${tuningOpts}</select></div>
+      <div class="tuning-view" id="view-${a.key}"></div>
+    </div>`).join("");
+
+  ARRS.forEach(a => {
+    if (prev[a.key].tuning) $("tuning-" + a.key).value = prev[a.key].tuning;
+    $("use-" + a.key).checked = !!prev[a.key].on && parts.length > 0;
+    $("use-" + a.key).addEventListener("change", syncArrs);
+    $("part-" + a.key).addEventListener("change", () => { $("use-" + a.key).checked = true; syncArrs(); });
+    $("tuning-" + a.key).addEventListener("change", syncArrs);
+  });
+  syncArrs();
+}
+
+function syncArrs() {
+  const on = [];
+  ARRS.forEach(a => {
+    const use = $("use-" + a.key).checked;
+    $("arr-" + a.key).classList.toggle("on", use);
+    $("view-" + a.key).innerHTML = stringsHtml(a.key, $("tuning-" + a.key).value);
+    if (use) on.push(a);
+  });
+  window.Preview?.arrangementsChanged();
+  $("summary").innerHTML = on.length
+    ? on.map(a => `<span class="chip" style="--c:${a.color}">${a.name}</span>`).join("") +
+      `<span>${on.length === 1 ? "1 arreglo" : on.length + " arreglos"}</span>`
+    : `<span class="none">${parts.length ? "Activa al menos un arreglo" : "Falta el MIDI"}</span>`;
+}
+
+function autoPick() {
+  const bass = parts.filter(p => p.looksLikeBass).sort((a, b) => b.notes - a.notes);
+  const guitars = parts.filter(p => !p.looksLikeBass).sort((a, b) => b.notes - a.notes);
+  const pick = (key, p) => {
+    $("use-" + key).checked = !!p;
+    if (p) $("part-" + key).value = `${p.file}|${p.id}`;
+  };
+  pick("lead", guitars[0] || (bass.length ? null : parts[0]));
+  pick("rhythm", guitars[1]);
+  pick("bass", bass[0]);
+  syncArrs();
+}
+
+function showFile(input, zone, out, empty) {
+  const files = [...input.files];
+  $(zone).classList.toggle("has", files.length > 0);
+  $(out).textContent = files.length ? files.map(f => f.name).join(", ") : empty;
+}
+const EMPTY = {
+  audio: $("audioName").textContent, midi: $("midiName").textContent, art: $("artName").textContent,
+};
+["audio", "midi", "art"].forEach(id => {
+  const zone = "drop" + id[0].toUpperCase() + id.slice(1);
+  const input = $(id);
+  input.addEventListener("dragenter", () => $(zone).classList.add("over"));
+  ["dragleave", "drop"].forEach(ev => input.addEventListener(ev, () => $(zone).classList.remove("over")));
+  input.addEventListener("change", () => showFile(input, zone, id + "Name", EMPTY[id]));
+});
+$("audio").addEventListener("change", () => {
+  const f = $("audio").files[0];
+  if (f && !$("title").value) $("title").value = f.name.replace(/\.[^.]+$/, "").replace(/^\d+\s*/, "").replace(/_/g, " ");
+  $("autoMsg").textContent = "";
+});
+
+$("year").value = new Date().getFullYear();
+
+async function loadStatus() {
+  const s = await (await fetch("/api/status")).json();
+  tunings = s.tunings;
+  renderArrs();
+  const pill = (ok, label, title) =>
+    `<li class="pill ${ok ? "ok" : "no"}" title="${esc(title)}"><span class="dot" aria-hidden="true"></span>${label}<span class="sr" style="position:absolute;left:-9999px">${ok ? ": listo" : ": falta"}</span></li>`;
+  $("status").innerHTML =
+    pill(!!s.wwise, "Wwise", s.wwise || "No encontrado") +
+    pill(!!s.rocksmithDlc, "Rocksmith", s.rocksmithDlc || "No encontré Rocksmith 2014 en Steam") +
+    pill(!!s.audioToMidi, "Audio a MIDI", s.audioToMidi ? "Demucs + Basic Pitch instalados" : "No instalado");
+
+  const notices = [];
+  if (!s.wwise) notices.push("Falta <b>Wwise</b>, que convierte el audio al formato de Rocksmith. Instálalo gratis desde el Audiokinetic Launcher (versión 2019, 2021, 2022 o 2023). Mientras tanto solo se generan el XML y el WAV.");
+  if (!s.rocksmithDlc) notices.push("No encontré Rocksmith 2014 en Steam: tendrás que copiar el <b>.psarc</b> a mano a la carpeta <b>dlc</b> del juego.");
+  $("notices").innerHTML = notices.map(n => `<div class="notice">${icons.warn}<div>${n}</div></div>`).join("");
+
+  $("copy").disabled = !s.rocksmithDlc;
+  $("copy").checked = !!s.rocksmithDlc;
+  $("outDir").innerHTML = `Los paquetes se guardan en <span class="path">${esc(s.outputDir)}</span>`;
+  autoAvailable = !!s.audioToMidi;
+  if (!s.audioToMidi) {
+    $("detect").disabled = true;
+    setDetectMsg("Para detectarlo solo, ejecuta una vez \"Instalar audio a MIDI.bat\". Mientras tanto puedes escribir el valor a mano.");
+    $("auto").disabled = true; $("bpm").disabled = true;
+    $("autoHint").textContent = "Para usarlo, ejecuta una vez \"Instalar audio a MIDI.bat\" en la carpeta de MidiToDlc y vuelve a abrir esta página.";
+  }
+}
+
+$("midi").addEventListener("change", async () => {
+  const files = [...$("midi").files];
+  if (!files.length) return;
+  window.Library.beforeLoad();
+  parts = []; renderArrs();
+  window.Preview?.setMidi(null);
+  $("part-lead").innerHTML = "<option>Leyendo el MIDI…</option>";
+  const fd = new FormData();
+  files.forEach(f => fd.append("midi", f));
+  const res = await fetch("/api/tracks", { method: "POST", body: fd });
+  const data = await res.json();
+  if (!res.ok) { $("part-lead").innerHTML = `<option value="">${esc(data.error)}</option>`; window.Library.loaded(); return; }
+  parts = data.flatMap(f => f.parts.map(p => ({
+    ...p, file: f.file,
+    label: `${files.length > 1 ? f.fileName + " · " : ""}${p.name} — ${p.notes} notas${p.looksLikeBass ? " (parece bajo)" : ""}`,
+  })));
+  renderArrs();
+  // Sin biblioteca la canción igual se puede revisar y exportar
+  let saved = null;
+  try { saved = await window.Library.adopt(files); }
+  catch (e) { $("libStatus").textContent = e.message; $("libStatus").className = "lib-status warn"; }
+  if (saved) window.Library.restoreForm(saved); else autoPick();
+  window.Preview?.setMidi(data);
+  if (saved) window.Preview?.setState(saved.preview);
+  if (!$("title").value) $("title").value = files[0].name.replace(/\.(mid|midi)$/i, "");
+  $("msg").textContent = "";
+  window.Library.loaded();
+});
+
+/* Desfase: mientras venga de la detección y nadie lo toque, se descarta si cambian los archivos */
+const DETECT_HINT = $("detectMsg").textContent;
+let detectedOffset = null;
+let detectTimer = null;
+function setDetectMsg(text, kind) {
+  clearInterval(detectTimer);
+  $("detectMsg").textContent = text;
+  $("detectMsg").className = "sync-msg" + (kind ? " " + kind : "");
+}
+/* La detección no informa de su avance: se muestra que sigue viva y cuánto lleva */
+function setDetectBusy() {
+  setDetectMsg("", "busy");
+  const spinner = document.createElement("span");
+  spinner.className = "spinner";
+  spinner.setAttribute("aria-hidden", "true");
+  const text = document.createElement("span");
+  text.textContent = "Comparando el MIDI con el audio. Suele tardar menos de un minuto.";
+  const time = document.createElement("span");
+  time.className = "sync-time";
+  time.setAttribute("aria-hidden", "true");
+  time.textContent = "0:00";
+  $("detectMsg").append(spinner, time, text);
+  const start = Date.now();
+  detectTimer = setInterval(() => {
+    const s = Math.floor((Date.now() - start) / 1000);
+    time.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    if (s === 90) text.textContent = "Está tardando más de lo normal, pero sigue trabajando.";
+  }, 1000);
+}
+["audio", "midi"].forEach(id => $(id).addEventListener("change", () => {
+  if (window.Library.isFilling()) return;   // abrir una canción guardada no es cambiar de archivos: su desfase sigue valiendo
+  if (detectedOffset !== null && $("offset").value === String(detectedOffset)) {
+    $("offset").value = 0;
+    $("offset").dispatchEvent(new Event("input"));
+  }
+  detectedOffset = null;
+  setDetectMsg(DETECT_HINT);
+}));
+$("detect").addEventListener("click", async () => {
+  if (!$("audio").files.length || !$("midi").files.length) {
+    setDetectMsg("Primero elige el audio y el MIDI.", "warn");
+    $(!$("audio").files.length ? "audio" : "midi").focus();
+    return;
+  }
+  $("detect").disabled = true; $("detect").textContent = "Detectando…";
+  setDetectBusy();
+  try {
+    const fd = new FormData();
+    fd.append("midi", $("midi").files[0]);
+    fd.append("audio", $("audio").files[0]);
+    const r = await (await fetch("/api/desfase", { method: "POST", body: fd })).json();
+    if (!r.ok) { setDetectMsg(r.error || "No se pudo medir el desfase.", "warn"); return; }
+    const value = Math.round(r.offsetMs);
+    if (!r.confirmed) {
+      setDetectMsg(`No pude confirmarlo: el principio del audio no coincide con el del MIDI. Puede ser otra canción u otra versión, o una intro que el MIDI no tiene. No cambié el valor; el cálculo dio ${value} ms, y si estás seguro puedes escribirlo.`, "warn");
+      return;
+    }
+    $("offset").value = value;
+    $("offset").dispatchEvent(new Event("input"));
+    detectedOffset = value;
+    const secs = (Math.abs(value) / 1000).toFixed(2).replace(".", ",");
+    const what = value >= 0 ? `Las notas se retrasan ${secs} s para caer sobre el audio.` : `Las notas se adelantan ${secs} s para caer sobre el audio.`;
+    if (r.sections < 3) setDetectMsg(what, "good");
+    else if (r.steady) setDetectMsg(`${what} El desfase se mantiene en toda la canción.`, "good");
+    else setDetectMsg(`${what} Ojo: varía unos ${Math.round(r.spreadMs)} ms entre partes de la canción, así que algunas pueden quedar corridas.`, "warn");
+  } catch (e) {
+    setDetectMsg(String(e), "warn");
+  } finally {
+    $("detect").textContent = "Detectar desfase";
+    $("detect").disabled = !autoAvailable;
+  }
+});
+
+/* Desfase con el que se va a crear la canción, venga del campo, de la detección o del reproductor */
+const offsetText = (ms) => `${ms > 0 ? "+" : ""}${ms} ms`;
+function showExportOffset() {
+  const ms = Number($("offset").value) || 0;
+  $("barOffset").textContent = ms ? `Se creará con desfase de ${offsetText(ms)}` : "Se creará sin desfase";
+}
+$("offset").addEventListener("input", showExportOffset);
+showExportOffset();
+
+/* Panel de trabajo con la autopista de notas y el reloj */
+let clock = null;
+function working(title, text) {
+  const lanes = [0, 1, 2, 3, 4, 5].map(i => {
+    const t = 2.2 + (i % 3) * .5;
+    return `<div class="lane" style="--sc:var(--s${i + 1}); --g:${GAUGE[i]}px">` +
+      `<span style="--t:${t}s; --d:${-i * .37}s; --x:${12 + i * 13}%"></span>` +
+      `<span style="--t:${t}s; --d:${-i * .37 - t / 2}s; --x:${58 + i * 6}%"></span></div>`;
+  }).join("");
+  $("msg").textContent = "";
+  $("result").hidden = false;
+  $("resultBody").innerHTML = `<div class="work">
+      <div class="work-head"><strong>${title}</strong><span class="clock" id="clock">0:00</span></div>
+      <div class="highway" aria-hidden="true">${lanes}</div>
+      <p>${text}</p></div>`;
+  const start = Date.now();
+  clearInterval(clock);
+  clock = setInterval(() => {
+    const s = Math.floor((Date.now() - start) / 1000);
+    const el = $("clock"); if (el) el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }, 1000);
+  $("result").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+function finished(ok, title, sub, body) {
+  clearInterval(clock);
+  $("resultBody").innerHTML = `<div class="done ${ok ? "" : "bad"}">
+      <div class="done-head"><span class="mark">${ok ? icons.ok : icons.bad}</span>
+        <div><strong>${title}</strong>${sub ? `<span>${sub}</span>` : ""}</div></div>${body}</div>`;
+  $("result").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+$("auto").addEventListener("click", async () => {
+  const audio = $("audio").files[0];
+  if (!audio) { $("autoMsg").textContent = "Primero elige el audio de la canción, arriba."; $("audio").focus(); return; }
+  $("autoMsg").textContent = "";
+  $("auto").disabled = true; $("go").disabled = true;
+  $("auto").textContent = "Generando…";
+  working("Generando el MIDI", "Separando la guitarra y el bajo y pasándolos a notas. Tarda unos minutos: no cierres la página.");
+  try {
+    const fd = new FormData(); fd.append("audio", audio);
+    if ($("bpm").value) fd.append("bpm", $("bpm").value);
+    const r = await (await fetch("/api/audio2midi", { method: "POST", body: fd })).json();
+    if (!r.ok) {
+      finished(false, "No se pudo generar el MIDI", "", `<pre>${esc(r.error)}</pre>`);
+      return;
+    }
+    const blob = await (await fetch(r.midiUrl)).blob();
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], r.midiName, { type: "audio/midi" }));
+    window.Library.markAudioFresh();   // el MIDI nuevo salió de este audio: se guardan juntos
+    $("midi").files = dt.files;
+    $("midi").dispatchEvent(new Event("change"));
+    finished(true, "MIDI generado",
+      `${r.guitarNotes} notas de guitarra y ${r.bassNotes} de bajo, a unos ${Math.round(r.tempo)} BPM`,
+      `<div class="where">Ya quedó cargado en <b>Notas</b>. También se guardó, junto con las pistas separadas, en:<span class="path">${esc(r.folder)}</span></div>`);
+  } catch (e) {
+    finished(false, "No se pudo generar el MIDI", "", `<pre>${esc(e)}</pre>`);
+  } finally {
+    $("auto").textContent = "Generar MIDI";
+    $("auto").disabled = false; $("go").disabled = false;
+  }
+});
+
+function currentArrangements() {
+  return ARRS.filter(a => $("use-" + a.key).checked && $("part-" + a.key).value).map(a => {
+    const [file, part] = $("part-" + a.key).value.split("|");
+    return { file: Number(file), part, instrument: a.key, tuning: $("tuning-" + a.key).value };
+  });
+}
+
+$("form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const missing = [];
+  if (!$("audio").files.length) missing.push(["el audio", "audio"]);
+  if (!$("midi").files.length) missing.push(["el MIDI", "midi"]);
+  if (!$("title").value.trim()) missing.push(["el título", "title"]);
+  if (!$("artist").value.trim()) missing.push(["el artista", "artist"]);
+  const arrangements = currentArrangements();
+  if (missing.length) {
+    $("msg").textContent = "Falta " + missing.map(m => m[0]).join(", ").replace(/, ([^,]*)$/, " y $1") + ".";
+    $(missing[0][1]).focus(); return;
+  }
+  if (!arrangements.length) { $("msg").textContent = "Activa al menos un arreglo (Lead, Rhythm o Bass)."; return; }
+  $("msg").textContent = "";
+
+  const fd = new FormData($("form"));
+  fd.set("arrangements", JSON.stringify(arrangements));
+  fd.set("dd", $("dd").checked); fd.set("copy", $("copy").checked);
+  $("go").disabled = true; $("auto").disabled = true; $("go").textContent = "Creando…";
+  working("Creando la canción", "Armando los arreglos, convirtiendo el audio con Wwise y empaquetando el .psarc. Suele tardar entre 1 y 3 minutos.");
+  try {
+    const r = await (await fetch("/api/build", { method: "POST", body: fd })).json();
+    const log = r.log && r.log.length ? `<details><summary>Ver detalle</summary><pre>${esc(r.log.join("\n"))}</pre></details>` : "";
+    if (r.ok) {
+      finished(true, "¡Canción lista!",
+        r.copiedTo ? "Ya está en la carpeta dlc: abre Rocksmith y búscala en Canciones." : "Copia el .psarc a la carpeta dlc de Rocksmith.",
+        `<div class="row"><a class="btn dl" href="${esc(r.download)}">${icons.dl}Descargar .psarc</a></div>
+         <div class="where">Desfase de las notas: ${esc(offsetText(r.offsetMs))}<br>${r.copiedTo ? `Copiado a <span class="path">${esc(r.copiedTo)}</span>` : ""}
+           Guardado en <span class="path">${esc(r.psarc)}</span></div>${log}`);
+    } else {
+      const xml = r.xml && r.xml.length ? `<div class="where">Arreglos XML generados (puedes abrirlos en DLC Builder):<span class="path">${r.xml.map(esc).join("<br>")}</span></div>` : "";
+      finished(false, "No se generó el .psarc", "", (r.error ? `<pre>${esc(r.error)}</pre>` : "") + xml + log);
+    }
+  } catch (e) {
+    finished(false, "No se generó el .psarc", "", `<pre>${esc(e)}</pre>`);
+  } finally {
+    $("go").disabled = false; $("go").textContent = "Crear canción";
+    $("auto").disabled = !autoAvailable;
+  }
+});
+
+loadStatus();
+</script>
+</body>
+</html>

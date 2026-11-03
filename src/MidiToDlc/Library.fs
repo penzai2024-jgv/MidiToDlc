@@ -1,0 +1,139 @@
+/// Biblioteca de canciones: una base SQLite con los datos y los ajustes, y una carpeta con los archivos de cada canción.
+module MidiToDlc.Library
+
+open System
+open System.IO
+open System.Security.Cryptography
+open System.Text.Json
+open Microsoft.Data.Sqlite
+
+let root =
+    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Rocksmith CDLC", "Biblioteca")
+
+type Song =
+    { Id: string
+      Title: string
+      Artist: string
+      MidiNames: string[]
+      AudioName: string option
+      ArtName: string option
+      Settings: string
+      UpdatedAt: string }
+
+let private connect () =
+    Directory.CreateDirectory(root) |> ignore
+    let connection = new SqliteConnection($"""Data Source={Path.Combine(root, "biblioteca.db")}""")
+    connection.Open()
+    use command = connection.CreateCommand()
+    command.CommandText <-
+        """CREATE TABLE IF NOT EXISTS songs (
+             id TEXT PRIMARY KEY,
+             fingerprint TEXT NOT NULL UNIQUE,
+             title TEXT NOT NULL,
+             artist TEXT NOT NULL,
+             midi_names TEXT NOT NULL,
+             audio_name TEXT,
+             art_name TEXT,
+             settings TEXT NOT NULL,
+             updated_at TEXT NOT NULL)"""
+    command.ExecuteNonQuery() |> ignore
+    connection
+
+let private run (connection: SqliteConnection) (sql: string) (args: (string * obj) list) =
+    let command = connection.CreateCommand()
+    command.CommandText <- sql
+    for name, value in args do
+        command.Parameters.AddWithValue(name, (if isNull value then box DBNull.Value else value)) |> ignore
+    command
+
+let private columns = "id, title, artist, midi_names, audio_name, art_name, settings, updated_at"
+
+let private readSong (r: SqliteDataReader) =
+    let optional (i: int) = if r.IsDBNull i then None else Some(r.GetString i)
+    { Id = r.GetString 0
+      Title = r.GetString 1
+      Artist = r.GetString 2
+      MidiNames = JsonSerializer.Deserialize<string[]>(r.GetString 3)
+      AudioName = optional 4
+      ArtName = optional 5
+      Settings = r.GetString 6
+      UpdatedAt = r.GetString 7 }
+
+let private query (connection: SqliteConnection) (where: string) (args: (string * obj) list) =
+    use command = run connection $"SELECT {columns} FROM songs {where}" args
+    use reader = command.ExecuteReader()
+    [ while reader.Read() do yield readSong reader ]
+
+let private now () = DateTime.UtcNow.ToString("o")
+
+let list () =
+    use connection = connect ()
+    query connection "ORDER BY updated_at DESC" []
+
+let tryFind (id: string) =
+    use connection = connect ()
+    query connection "WHERE id = $id" [ "$id", box id ] |> List.tryHead
+
+let private midiDir (id: string) = Path.Combine(root, id, "midi")
+let private assetDir (id: string) (kind: string) = Path.Combine(root, id, kind)
+
+/// Los MIDI identifican la canción: si ya se cargaron antes, se devuelve la que está guardada, con sus ajustes.
+let register (midis: (string * string) list) =
+    use hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256)
+    for path, _ in midis do hash.AppendData(File.ReadAllBytes path)
+    let fingerprint = Convert.ToHexString(hash.GetHashAndReset())
+
+    use connection = connect ()
+    match query connection "WHERE fingerprint = $f" [ "$f", box fingerprint ] with
+    | song :: _ -> song, false
+    | [] ->
+        let id = Guid.NewGuid().ToString("N")
+        Directory.CreateDirectory(midiDir id) |> ignore
+        midis |> List.iteri (fun i (path, name) -> File.Copy(path, Path.Combine(midiDir id, $"%d{i}_%s{name}")))
+        let names = midis |> List.map snd |> List.toArray
+        use insert =
+            run connection
+                "INSERT INTO songs (id, fingerprint, title, artist, midi_names, settings, updated_at) VALUES ($id, $f, '', '', $names, '{}', $at)"
+                [ "$id", box id; "$f", box fingerprint; "$names", box (JsonSerializer.Serialize names); "$at", box (now ()) ]
+        insert.ExecuteNonQuery() |> ignore
+        (query connection "WHERE id = $id" [ "$id", box id ] |> List.head), true
+
+let saveSettings (id: string) (title: string) (artist: string) (settings: string) =
+    use connection = connect ()
+    use update =
+        run connection
+            "UPDATE songs SET title = $t, artist = $a, settings = $s, updated_at = $at WHERE id = $id"
+            [ "$t", box title; "$a", box artist; "$s", box settings; "$at", box (now ()); "$id", box id ]
+    update.ExecuteNonQuery() > 0
+
+let midiPath (song: Song) (index: int) =
+    if index >= 0 && index < song.MidiNames.Length then
+        Some(Path.Combine(midiDir song.Id, $"%d{index}_%s{song.MidiNames[index]}"))
+    else
+        None
+
+let private assetName (song: Song) (kind: string) =
+    if kind = "audio" then song.AudioName else song.ArtName
+
+let assetPath (song: Song) (kind: string) =
+    assetName song kind |> Option.map (fun name -> Path.Combine(assetDir song.Id kind, name))
+
+/// Guarda el audio o la portada de la canción, en lugar del que tuviera.
+let saveAsset (song: Song) (kind: string) (name: string) (copy: Stream -> unit) =
+    let dir = assetDir song.Id kind
+    if Directory.Exists dir then Directory.Delete(dir, true)
+    Directory.CreateDirectory(dir) |> ignore
+    do
+        use stream = File.Create(Path.Combine(dir, name))
+        copy stream
+    use connection = connect ()
+    let column = if kind = "audio" then "audio_name" else "art_name"
+    use update = run connection $"UPDATE songs SET {column} = $n WHERE id = $id" [ "$n", box name; "$id", box song.Id ]
+    update.ExecuteNonQuery() |> ignore
+
+let delete (song: Song) =
+    use connection = connect ()
+    use remove = run connection "DELETE FROM songs WHERE id = $id" [ "$id", box song.Id ]
+    remove.ExecuteNonQuery() |> ignore
+    let dir = Path.Combine(root, song.Id)
+    if Directory.Exists dir then Directory.Delete(dir, true)

@@ -1,0 +1,105 @@
+# MidiToDlc — MIDI + audio → canción para Rocksmith 2014
+
+Convierte un MIDI y el audio de la canción en un `.psarc` listo para la carpeta `dlc` de Rocksmith 2014 Remastered (PC).
+
+## Uso rápido
+1. Doble clic en **`Abrir MidiToDlc.bat`**. Se abre `http://localhost:5178` en el navegador.
+2. Sube el **MIDI** (uno con todas las pistas, o varios: por ejemplo uno de guitarra y otro de bajo) y el **audio** (mp3, wav, ogg o flac).
+3. En **Pistas para Rocksmith** marca Guitarra Lead, Guitarra Rhythm y/o Bajo, y elige para cada una la pista del MIDI y la afinación. Todas van en el mismo `.psarc`, como arreglos de la misma canción.
+4. Escribe el título y el artista.
+5. Pulsa **Crear canción**. El `.psarc` queda en `Documentos\Rocksmith CDLC` y, si marcas la casilla, se copia solo a `Rocksmith2014\dlc`.
+
+## Revisar antes de exportar
+Al cargar el MIDI aparece **Vista previa**:
+- **Pistas del MIDI**: las notas de cada pista y canal. Con **S** suena solo esa pista y con **M** se silencia. El sonido es un sintetizador sencillo: sirve para comprobar notas y ritmo, no para juzgar el timbre.
+- **Tablatura**: la cuerda y el traste de cada nota, calculados igual que al exportar. Dice también cuántas notas del MIDI no entraron.
+- **Partitura**: las notas de un arreglo o de cualquier pista del MIDI, con compases, armadura y figuras. Es de lectura y va en un solo pentagrama: si dos notas se solapan, la primera se corta donde empieza la otra. Haz clic en una nota para saltar a ella.
+- **Piano**: las notas caen sobre un teclado, cada instrumento en su color, y la tecla se ilumina cuando la nota llega. Puedes ver todas las pistas o solo una.
+- **Probar el desfase**: reproduce el audio junto con las notas, activa **Clic en cada nota** y ajústalo con los botones −50 a +50 mientras suena. El valor es el mismo que se exporta.
+
+La **barra de abajo** siempre está a la vista mientras revisas:
+- **Pistas** (T): la lista de instrumentos con S y M. Tocar un nombre lo vuelve la pista actual.
+- **Velocidad** (S): de 25 % a 150 %, sin cambiar el tono del audio.
+- **Bucle** (L): repite el compás que suena, o de un inicio a un fin que marques (se ajustan al pulso más cercano).
+- **Orig. / Ambos / Sínt.** (V): oír el audio original, los dos, o solo las notas.
+- **Solo** (Alt+M) y **Silenciar** (M): sobre la pista actual.
+- **Entrada** (C): un compás de clics antes de empezar. **Metrónomo** (N): clic en cada pulso.
+- **Acordes** (A): nombre estimado del acorde que suena, según las pistas que no estén silenciadas. Es una ayuda: con varias melodías a la vez puede no encontrarlo o equivocarse.
+- **Imprimir** (P): solo la partitura, desde la pestaña Partitura.
+- Más atajos: Espacio para reproducir o pausar, Retroceso para volver al inicio, flechas para moverse 5 segundos.
+
+Todo esto se guarda con la canción, y nada de esto cambia lo que se exporta.
+
+Las notas se ven con sus dos nombres: el americano y debajo el latino (`G4` y `Sol`). En la tablatura, el mástil y el teclado también.
+
+## Mis canciones
+Cada MIDI que cargas queda guardado solo, con su audio y su portada. Arriba de la página, en **Mis canciones**, pulsa **Abrir** para volver a una canción tal como quedó: título, desfase, arreglos, afinaciones, pistas silenciadas, volúmenes, pestaña y el punto donde ibas. Los cambios se guardan solos, y si vuelves a subir el mismo MIDI se recupera lo guardado.
+- Se guarda en `Documentos\Rocksmith CDLC\Biblioteca`: una base de datos SQLite (`biblioteca.db`) y una carpeta con una copia de los archivos de cada canción. Ocupa lo mismo que esos archivos.
+- **Eliminar** borra la canción y esas copias. No toca tus archivos originales ni los `.psarc`.
+
+## Abrir canciones de Rocksmith (.psarc)
+En **Mis canciones**, despliega **Buscar en mis canciones de Rocksmith (.psarc)**. Lee la carpeta `C:\Rocksmith 2014 Edition - Remastered` (puedes escribir otra) y busca por artista, canción, álbum o nombre de archivo. Pulsa **Abrir** y la canción pasa a tu biblioteca con sus notas, su audio en ogg, su afinación y sus arreglos marcados, sin desfase.
+- El paquete original no se modifica. Cada canción abierta ocupa en la biblioteca lo que su audio (unos 4 a 8 MB).
+- Se toman las notas del nivel más difícil de cada frase. Bends, slides y demás técnicas no pasan al MIDI.
+- La tablatura se recalcula con la digitación automática: las notas son las del paquete, pero la cuerda y el traste pueden ser distintos.
+- La misma canción para PC y Mac, o repetida en dos carpetas, se ve una sola vez. Los archivos que no son canciones (`audio.psarc`, `guitars.psarc`…) y los ejercicios de `etudes.psarc` no aparecen.
+- Las canciones de `rs1compatibilitydlc` salen como **sin audio**, porque ese paquete solo trae las notas: se oyen con el sintetizador.
+- **Detectar desfase** puede dar un valor falso en estas canciones, si el ritmo se repite mucho: confunde un pulso con otro. Ya vienen sincronizadas, así que déjalo en 0.
+
+## ¿No tienes el MIDI? Generarlo desde el audio
+1. Una sola vez: doble clic en **`Instalar audio a MIDI.bat`**. Necesita Python 3.12 y descarga cerca de 1 GB (PyTorch para CPU, Demucs y Basic Pitch) en `audio2midi\.venv`.
+2. En la página, elige el audio y pulsa **"Generarlo desde el audio (guitarra y bajo)"**. Tarda unos minutos por canción.
+3. El MIDI queda cargado solo, con dos pistas (Guitarra y Bajo), y se guarda junto con las pistas separadas en `Documentos\Rocksmith CDLC\<canción>_auto`.
+
+Por línea de comandos: `app\MidiToDlc.exe desde-audio cancion.mp3`, o `crear` sin `--midi` (genera el MIDI y crea guitarra Lead y bajo de una vez).
+
+Cómo funciona: **Demucs** (`htdemucs_6s`, Meta) separa la guitarra y el bajo; **Basic Pitch** (Spotify) pasa cada pista a notas; **librosa** detecta el pulso de la canción y lo escribe como tempo del MIDI, para que los compases de Rocksmith caigan sobre la música.
+
+Si sabes el tempo de la canción, escríbelo en **"BPM aprox."** (o `--bpm 150`): sin esa pista el detector a veces lee el tempo a la mitad, al doble o en 2/3 del real, y entonces las líneas de compás de Rocksmith no coinciden con la música (las notas sí quedan en su sitio).
+
+Qué esperar: es un **borrador**. Comparado con una transcripción hecha a mano de *Quieren dinero*, el bajo acertó en el 68 % de lo que detectó y encontró un poco más de la mitad de las notas; la guitarra encontró el 95 % de los ataques, pero con aproximadamente el doble de notas de las que hay. El bajo suele salir bien. La guitarra, sobre todo con distorsión o con varias guitarras a la vez, trae notas de más y de menos, y conviene revisarla (por ejemplo en EOF o en un editor MIDI) antes de crear el paquete. El compás se asume en 4/4.
+
+## Requisitos (una sola vez)
+- **Wwise** de Audiokinetic, versión 2019, 2021, 2022 o 2023. Es gratis: se instala desde el *Audiokinetic Launcher* con una cuenta de Audiokinetic.
+  Es la única forma de convertir el audio al formato `.wem` que usa Rocksmith. Sin Wwise la herramienta solo genera el XML y el WAV, que puedes abrir en DLC Builder.
+- **RSMods** (o el CDLC Enabler) instalado en Rocksmith para que el juego cargue canciones personalizadas.
+
+## Qué hace por dentro
+1. **Lee el MIDI** (DryWetMidi) y lo separa por pista y canal. La batería solo se usa en la vista previa.
+2. **Elige cuerda y traste** para cada nota con programación dinámica: busca la digitación que menos mueve la mano por el mástil. Las notas que suenan a la vez se convierten en acordes.
+3. **Arma el XML de Rocksmith**: pulsos y compases tomados del tempo del MIDI, notas, acordes, anchors y handshapes.
+4. **Prepara el audio**: lo pasa a WAV y añade silencio al inicio si la primera nota llega antes de 3 s (Rocksmith necesita la cuenta regresiva). También crea la vista previa de 28 s.
+5. **Empaqueta con Rocksmith2014.NET** (el motor de DLC Builder): genera frases, secciones y niveles de dificultad (DD), y luego el SNG, el manifiesto, la portada DDS, el audio con Wwise y el `.psarc`.
+
+## Consejos
+- Si el MIDI del bajo está escrito una octava arriba (pasa mucho con exportaciones de Guitar Pro), la herramienta lo baja una octava sola.
+- Las pistas de batería se ven y se oyen en la vista previa, pero no se pueden elegir como arreglo, aunque no estén en el canal 10.
+- En **Tablatura** se ven los arreglos y, en "Otras pistas", los demás instrumentos del MIDI (menos la batería), digitados en bajo si son graves y en guitarra si no. Esas otras pistas son solo para revisar: no se exportan. La nota que suena se ve más grande, en el color de su cuerda y con un brillo amarillo.
+- En Tablatura y Partitura se ve también la **posición** de lo que suena, en un mástil o un teclado. Al hacer clic en una nota de la partitura, la canción salta a esa nota y el mástil o el teclado muestran dónde se toca. Los botones S y M de cada instrumento funcionan en todas las pestañas.
+- Encima de las pestañas de la vista previa se ven las notas de cada instrumento en el momento actual, según la posición y el desfase. En la batería se ve la pieza que suena (bombo, caja, charles…).
+- Lo más importante es que **el MIDI esté sincronizado con el audio**. Si usas la grabación original y no el audio que salió de ese MIDI, pulsa **Detectar desfase** (o usa `crear --offset auto`, o `MidiToDlc.exe desfase cancion.mid cancion.mp3`). Si las notas llegan antes que la música, el valor es positivo; si llegan tarde, negativo. Necesita lo que instala `Instalar audio a MIDI.bat`.
+- La detección da un solo valor. Sirve cuando la grabación va a tempo fijo, como la del MIDI; si la banda acelera o frena, avisa de que algunas partes pueden quedar corridas. Si el principio del audio no coincide con el del MIDI (otra canción, otra versión o una intro que el MIDI no tiene), no aplica el valor y te avisa.
+- Si el MIDI viene de un transcriptor (Klangio, Songsterr, etc.) que trabajó sobre esa misma grabación, normalmente ya está sincronizado.
+- La digitación es automática. Para técnicas (bends, slides, palm mute) abre el XML en EOF o DLC Builder y retócalo.
+
+## Línea de comandos
+```
+app\MidiToDlc.exe pistas cancion.mid
+app\MidiToDlc.exe crear --midi cancion.mid --audio cancion.mp3 --titulo "Mi canción" --artista "Banda" --lead auto --bajo auto --copiar
+```
+`--lead`, `--rhythm` y `--bajo` aceptan `auto` o el id de la pista que muestra `pistas`. Con `--midi-bajo bajo.mid` (o `--midi-lead`, `--midi-rhythm`) esa pista sale de otro MIDI, y con `--afinacion-bajo` el bajo usa otra afinación.
+Más opciones: `--pista <id> --instrumento lead|rhythm|bass` (una sola pista), `--offset <ms>`, `--portada img.png`, `--salida <carpeta>`, `--wwise <ruta a WwiseConsole.exe>`, `--sin-dd`.
+
+## Compilar desde el código
+Necesitas el SDK de .NET 10:
+```
+dotnet publish src\MidiToDlc -c Release -r win-x64 --self-contained true -o app
+```
+
+## Créditos (código abierto)
+- [Rocksmith2014.NET](https://github.com/iminashi/Rocksmith2014.NET), MIT, de iminashi: SNG, PSARC, DD, Wwise y manifiestos. Está en `vendor/`, y los tonos por defecto de `Tones/` vienen de ahí.
+- [DryWetMidi](https://github.com/melanchall/drywetmidi), MIT: lectura del MIDI.
+- NAudio y NLayer: lectura de mp3, wav, ogg y flac.
+- [abcjs](https://github.com/paulrosen/abcjs), MIT: dibujo de la partitura. Está en `src/MidiToDlc/wwwroot/vendor`.
+
+Úsalo solo con fines personales: compartir canciones con audio protegido por derechos de autor puede traer problemas legales.

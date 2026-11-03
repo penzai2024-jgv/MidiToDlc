@@ -1,0 +1,16 @@
+torch
+torchaudio
+demucs
+# basic-pitch se instala aparte con --no-deps: en Python 3.12 exige tensorflow<2.15.1, que no existe para 3.12.
+# Estas son sus dependencias, usando onnxruntime en lugar de TensorFlow.
+onnxruntime
+librosa
+mir-eval>=0.6
+pretty-midi>=0.2.9
+resampy>=0.2.2,<0.4.3
+scikit-learn
+scipy
+typing-extensions
+numpy
+soundfile
+mido
