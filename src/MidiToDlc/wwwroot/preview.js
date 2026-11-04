@@ -211,7 +211,7 @@ window.Preview = (() => {
     const anySolo = tracks.some(t => t.solo);
     return tracks.map(t => {
       const audible = anySolo ? t.solo : !t.muted;
-      const mix = { out: trackGain(t), audible, clicks: audible && (!focus || t.id === focus) };
+      const mix = { track: t, out: trackGain(t), audible, clicks: audible && (!focus || t.id === focus) };
       if (shown && shown.trackId === t.id) {
         const program = shown.track ? shown.track.program : shown.key === "bass" ? 33 : 29;
         return { ...mix, id: "arr:" + shown.key, notes: shown.notes, pitchAt: 4, velAt: -1, sound: timbre(program) };
@@ -234,6 +234,7 @@ window.Preview = (() => {
       t.row?.classList.toggle("silent", !audible);
       t.now?.item.classList.toggle("silent", !audible);
       if (ctx) trackGain(t).gain.value = audible ? 1 : 0;
+      window.Sampler.setAudible(t, audible);
     });
   }
 
@@ -262,7 +263,9 @@ window.Preview = (() => {
         if (t >= until) break;
         if (t >= pos - 0.02) {
           const at = startCtx + (Math.max(t, pos) - startPos) / rate;
-          playNote(at, n[1] / 1000 / rate, n[v.pitchAt], v.velAt >= 0 ? n[v.velAt] : 90, v.sound, v.out);
+          const durS = n[1] / 1000 / rate, velocity = v.velAt >= 0 ? n[v.velAt] : 90;
+          if (el("pvReal").checked && window.Sampler.has(v.track)) window.Sampler.note(v.track, at, Math.min(durS, MAX_NOTE_S), n[v.pitchAt], velocity);
+          else playNote(at, durS, n[v.pitchAt], velocity, v.sound, v.out);
           if (click && v.clicks) playClick(at);
         }
         i++;
@@ -322,10 +325,23 @@ window.Preview = (() => {
     }
   }
 
+  /* Si no se pueden cargar, las notas siguen sonando con el sintetizador sencillo */
+  async function loadInstruments() {
+    if (!el("pvReal").checked) return;
+    setMsg("Cargando los instrumentos…");
+    try {
+      await window.Sampler.load(ctx, notesGain);
+      setMsg("");
+    } catch {
+      setMsg("No pude cargar los instrumentos reales: suena el sintetizador sencillo.", "warn");
+    }
+  }
+
   async function play() {
     ensureContext();
     el("pvPlay").disabled = true; el("barPlay").disabled = true;
     await ctx.resume();
+    await loadInstruments();
     await loadAudio();
     el("pvPlay").disabled = false; el("barPlay").disabled = false;
     if (!el("audio").files[0]) setMsg("Sin audio cargado: suenan solo las notas. Para probar el desfase, elige el audio arriba.");
@@ -372,9 +388,11 @@ window.Preview = (() => {
   /* Corta también las notas ya programadas: se reconecta su salida */
   function silenceScheduled() {
     if (!ctx) return;
+    window.Sampler.silence();
     notesGain.disconnect(); clickGain.disconnect();
     notesGain = ctx.createGain(); notesGain.connect(master);
     clickGain = ctx.createGain(); clickGain.gain.value = 0.5; clickGain.connect(master);
+    window.Sampler.setOutput(notesGain);
     trackGains = new Map();
     applyVolumes();
     applyTrackGains();
@@ -1112,6 +1130,10 @@ window.Preview = (() => {
     document.addEventListener("click", (ev) => {
       if (!ev.target.closest?.(".pop, #barTracks, #barSpeed, #barLoop")) togglePop(null);
     });
+    el("pvReal").addEventListener("change", async () => {
+      if (ctx) await loadInstruments();
+      reschedule();
+    });
     el("barSpeedRange").addEventListener("input", () => setRate(Number(el("barSpeedRange").value)));
     document.querySelectorAll("[data-speed]").forEach(b => b.addEventListener("click", () => setRate(Number(b.dataset.speed))));
     document.querySelectorAll("[data-source]").forEach(b => b.addEventListener("click", () => setSourceMode(b.dataset.source)));
@@ -1234,6 +1256,7 @@ window.Preview = (() => {
       solo: false, muted: false, canvas: null, row: null, now: null,
     });
     tracks = files.flatMap(f => [...f.parts.map(p => toTrack(f, p, false)), ...f.drums.map(p => toTrack(f, p, true))]);
+    window.Sampler.setTracks(tracks);
     el("previewBlock").hidden = false;
     fillPianoSources();
     buildTracks();
@@ -1454,7 +1477,7 @@ window.Preview = (() => {
   function getState() {
     return {
       audioVol: Number(el("pvAudioVol").value), notesVol: Number(el("pvNotesVol").value),
-      click: el("pvClick").checked, zoom: el("pvZoom").value, view, posMode,
+      click: el("pvClick").checked, real: el("pvReal").checked, zoom: el("pvZoom").value, view, posMode,
       tab: pending ? pending.tab : currentArr?.key ?? null,
       score: pending ? pending.score : el("pvScoreSource").value || null,
       piano: el("pvPianoSource").value,
@@ -1470,6 +1493,7 @@ window.Preview = (() => {
     el("pvAudioVol").value = saved.audioVol;
     el("pvNotesVol").value = saved.notesVol;
     el("pvClick").checked = !!saved.click;
+    el("pvReal").checked = saved.real !== false;
     el("pvZoom").value = saved.zoom;
     posMode = saved.posMode ?? null;
     if (tracks.some(t => t.id === saved.piano && !t.drum)) el("pvPianoSource").value = saved.piano;

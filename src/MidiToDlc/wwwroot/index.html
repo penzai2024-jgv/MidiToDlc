@@ -496,6 +496,7 @@
       <div class="mix">
         <label class="mix-item"><span>Audio</span><input type="range" id="pvAudioVol" min="0" max="100" value="80"></label>
         <label class="mix-item"><span>Notas</span><input type="range" id="pvNotesVol" min="0" max="100" value="60"></label>
+        <label class="check"><input type="checkbox" id="pvReal" checked><span>Instrumentos reales</span></label>
         <label class="check"><input type="checkbox" id="pvClick"><span>Clic en cada nota</span></label>
         <div class="nudge" role="group" aria-label="Ajustar el desfase">
           <span>Desfase</span>
@@ -671,6 +672,8 @@
 </main>
 
 <script src="vendor/abcjs-basic-min.js" defer></script>
+<script src="vendor/spessasynth_lib.min.js" defer></script>
+<script src="sampler.js" defer></script>
 <script src="score.js" defer></script>
 <script src="preview.js" defer></script>
 <script src="library.js" defer></script>

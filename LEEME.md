@@ -11,7 +11,8 @@ Convierte un MIDI y el audio de la canción en un `.psarc` listo para la carpeta
 
 ## Revisar antes de exportar
 Al cargar el MIDI aparece **Vista previa**:
-- **Pistas del MIDI**: las notas de cada pista y canal. Con **S** suena solo esa pista y con **M** se silencia. El sonido es un sintetizador sencillo: sirve para comprobar notas y ritmo, no para juzgar el timbre.
+- **Pistas del MIDI**: las notas de cada pista y canal. Con **S** suena solo esa pista y con **M** se silencia.
+- **Instrumentos reales**: las notas suenan con grabaciones de cada instrumento, según lo que indique el MIDI. Si lo desmarcas, o si no se pueden cargar, suena un sintetizador sencillo. Se oye como un instrumento real, no como la grabación original, y los bends y slides no están en el MIDI.
 - **Tablatura**: la cuerda y el traste de cada nota, calculados igual que al exportar. Dice también cuántas notas del MIDI no entraron.
 - **Partitura**: las notas de un arreglo o de cualquier pista del MIDI, con compases, armadura y figuras. Es de lectura y va en un solo pentagrama: si dos notas se solapan, la primera se corta donde empieza la otra. Haz clic en una nota para saltar a ella.
 - **Piano**: las notas caen sobre un teclado, cada instrumento en su color, y la tecla se ilumina cuando la nota llega. Puedes ver todas las pistas o solo una.
@@ -101,5 +102,7 @@ dotnet publish src\MidiToDlc -c Release -r win-x64 --self-contained true -o app
 - [DryWetMidi](https://github.com/melanchall/drywetmidi), MIT: lectura del MIDI.
 - NAudio y NLayer: lectura de mp3, wav, ogg y flac.
 - [abcjs](https://github.com/paulrosen/abcjs), MIT: dibujo de la partitura. Está en `src/MidiToDlc/wwwroot/vendor`.
+- [SpessaSynth](https://github.com/spessasus/spessasynth_lib) 4.3.14, Apache-2.0: reproduce los instrumentos reales. Está en `src/MidiToDlc/wwwroot/vendor`.
+- [MuseScore General](https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/) 0.2, MIT: banco de sonidos, basado en Fluid R3. Está en `src/MidiToDlc/wwwroot/vendor/soundfont`.
 
 Úsalo solo con fines personales: compartir canciones con audio protegido por derechos de autor puede traer problemas legales.

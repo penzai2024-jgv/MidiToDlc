@@ -8,6 +8,7 @@ open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Hosting
 open Microsoft.AspNetCore.Http
 open Microsoft.AspNetCore.Http.Features
+open Microsoft.AspNetCore.StaticFiles
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.FileProviders
 open Microsoft.Extensions.Hosting
@@ -405,7 +406,9 @@ let run (port: int) (openBrowser: bool) =
     let app = builder.Build()
     let files = new PhysicalFileProvider(Path.Combine(AppContext.BaseDirectory, "wwwroot"))
     app.UseDefaultFiles(DefaultFilesOptions(FileProvider = files)) |> ignore
-    app.UseStaticFiles(StaticFileOptions(FileProvider = files)) |> ignore
+    let contentTypes = FileExtensionContentTypeProvider()
+    contentTypes.Mappings[".sf3"] <- "application/octet-stream"
+    app.UseStaticFiles(StaticFileOptions(FileProvider = files, ContentTypeProvider = contentTypes)) |> ignore
 
     app.MapGet("/api/status", Func<obj>(fun () -> box (status ()))) |> ignore
     app.MapPost("/api/tracks", Func<HttpContext, Task<IResult>>(tracks)) |> ignore
