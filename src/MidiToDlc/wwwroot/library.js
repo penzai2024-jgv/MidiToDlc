@@ -346,5 +346,5 @@ window.Library = (() => {
 
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
 
-  return { adopt, restoreForm, beforeLoad, loaded, markAudioFresh, isFilling };
+  return { adopt, restoreForm, beforeLoad, loaded, markAudioFresh, isFilling, touch };
 })();

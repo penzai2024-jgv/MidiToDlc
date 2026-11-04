@@ -33,6 +33,29 @@ Todo esto se guarda con la canción, y nada de esto cambia lo que se exporta.
 
 Las notas se ven con sus dos nombres: el americano y debajo el latino (`G4` y `Sol`). En la tablatura, el mástil y el teclado también.
 
+## Aprende la canción
+El botón **Aprende la canción**, junto a la vista previa, abre una pantalla al estilo de Rocksmith: las notas vienen hacia el mástil con los colores de cada cuerda y la caja azul marca dónde poner la mano.
+
+1. Elige el instrumento (lead, rhythm, bass u otra pista) y afina como indica la pantalla.
+2. Elige la entrada: el micrófono o el cable de tu instrumento. Usa audífonos: si la canción sale por los parlantes, el micrófono también la capta y puede contar notas que no tocaste.
+3. Pulsa **Empezar** y toca. Cada nota se valida en altura y en tiempo: Perfecto (hasta 50 ms), Bien (hasta 100 ms), Temprano o Tarde (hasta 150 ms), o falló.
+
+Mientras tocas:
+- **Nota bien tocada:** se enciende en amarillo y se desvanece.
+- **Nota que llega:** se ilumina y un marco en el mástil se cierra sobre el lugar donde va a caer.
+- **Otra nota:** una flecha indica si subir o bajar y cuántos trastes, suponiendo que sigues en la misma cuerda.
+- **Nada a tiempo:** la cuerda que debías tocar parpadea.
+- **Fallo:** el mensaje dice si no sonó, si fue otra nota o si llegó a destiempo.
+- **Afinación:** un medidor muestra si la nota está alta o baja.
+
+Abajo cambias la velocidad, el sonido (original, sintetizador o ambos) y si suena tu instrumento. Espacio pausa, R reinicia, las flechas mueven 5 segundos, Esc sale. Saltar a otro punto reinicia la cuenta desde ahí, y al terminar ves el resultado.
+
+Si tocando a tiempo te marca siempre tarde o temprano, es la demora de tu equipo: el resultado ofrece compensarla, y también puedes ajustar **Latencia** a mano.
+
+En **Ajustes** están la entrada, la **Latencia** y el **Margen** (Estricto 100 ms, Normal 150 ms, Amplio 220 ms), que dice cuánto antes o después todavía cuenta como acierto.
+
+Límites: el micrófono oye la nota pero no la cuerda, así que tocarla en otra cuerda también cuenta como acierto. La misma nota en otra octava también cuenta, y en un power chord tocar solo la nota grave puede pasar por el acorde. Los acordes exigen al menos tres cuartas partes de sus notas distintas.
+
 ## Mis canciones
 Cada MIDI que cargas queda guardado solo, con su audio y su portada. Arriba de la página, en **Mis canciones**, pulsa **Abrir** para volver a una canción tal como quedó: título, desfase, arreglos, afinaciones, pistas silenciadas, volúmenes, pestaña y el punto donde ibas. Los cambios se guardan solos, y si vuelves a subir el mismo MIDI se recupera lo guardado.
 - Se guarda en `Documentos\Rocksmith CDLC\Biblioteca`: una base de datos SQLite (`biblioteca.db`) y una carpeta con una copia de los archivos de cada canción. Ocupa lo mismo que esos archivos.

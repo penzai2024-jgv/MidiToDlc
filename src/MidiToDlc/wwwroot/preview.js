@@ -622,6 +622,7 @@ window.Preview = (() => {
   }
 
   function draw() {
+    if (window.Learn.isOpen()) return;   // la práctica dibuja lo suyo, a pantalla completa
     const total = duration();
     const pos = position();
     SEEK_BARS.forEach(([seekId, timeId]) => {
@@ -1155,6 +1156,7 @@ window.Preview = (() => {
   function onShortcut(ev) {
     const key = ev.key.toLowerCase();
     const target = ev.target;
+    if (window.Learn.isOpen()) return;
     const typing = target.closest?.("input:not([type=range]):not([type=checkbox]), select, textarea");
     // Espacio en un botón ya lo pulsa, y las flechas en un deslizador ya lo mueven
     const native = (key === " " && target.closest?.("button")) || (key.startsWith("arrow") && target.matches?.("input[type=range]"));
@@ -1313,6 +1315,7 @@ window.Preview = (() => {
     arrangements = list;
     const all = [...list, ...extras];
     allTabs = all;
+    el("learnOpen").disabled = !all.length;
     posKey = null;
     const wanted = pending?.tab ?? currentArr?.key;
     const keep = all.find(a => a.key === wanted);
@@ -1478,6 +1481,7 @@ window.Preview = (() => {
     return {
       audioVol: Number(el("pvAudioVol").value), notesVol: Number(el("pvNotesVol").value),
       click: el("pvClick").checked, real: el("pvReal").checked, zoom: el("pvZoom").value, view, posMode,
+      learn: window.Learn.getState(),
       tab: pending ? pending.tab : currentArr?.key ?? null,
       score: pending ? pending.score : el("pvScoreSource").value || null,
       piano: el("pvPianoSource").value,
@@ -1494,6 +1498,7 @@ window.Preview = (() => {
     el("pvNotesVol").value = saved.notesVol;
     el("pvClick").checked = !!saved.click;
     el("pvReal").checked = saved.real !== false;
+    window.Learn.setState(saved.learn);
     el("pvZoom").value = saved.zoom;
     posMode = saved.posMode ?? null;
     if (tracks.some(t => t.id === saved.piano && !t.drum)) el("pvPianoSource").value = saved.piano;
@@ -1590,5 +1595,23 @@ window.Preview = (() => {
 
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
 
-  return { setMidi, arrangementsChanged, getState, setState, isPlaying: () => playing };
+  /* Lo que usa "Aprende la canción" */
+  const learn = {
+    tabs: () => allTabs,
+    beats: () => beats,
+    offsetS, position, duration, play, pause, seek, setRate, setSourceMode, noteName, latinName,
+    isPlaying: () => playing,
+    rate: () => rate,
+    source: () => sourceMode,
+    hasAudio: () => el("audio").files.length > 0,
+    audioContext: () => { ensureContext(); return ctx; },
+    trackOf: (tab) => tracks.find(t => t.id === tab.trackId),
+    mutedTracks: () => tracks.filter(t => t.muted).map(t => t.id),
+    setTrackMuted: (id, muted) => {
+      const t = tracks.find(x => x.id === id);
+      if (t && t.muted !== muted) toggleMix(t, "muted");
+    },
+  };
+
+  return { setMidi, arrangementsChanged, getState, setState, isPlaying: () => playing, learn };
 })();
