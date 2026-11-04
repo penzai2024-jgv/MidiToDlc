@@ -1600,6 +1600,7 @@ window.Preview = (() => {
     tabs: () => allTabs,
     beats: () => beats,
     offsetS, position, duration, play, pause, seek, setRate, setSourceMode, noteName, latinName,
+    resume: () => start(pausedPos),   // sin cuenta regresiva ni cargas: ya venía sonando
     isPlaying: () => playing,
     rate: () => rate,
     source: () => sourceMode,

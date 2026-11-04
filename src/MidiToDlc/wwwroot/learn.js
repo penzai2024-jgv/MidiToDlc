@@ -26,6 +26,18 @@ window.Learn = (() => {
   const GEM_NUMBER_SIZE = 30, GEM_NUMBER_MIN = 10;
   const GEM_NUMBER_EDGE = "#050709";
   const NUMBERS_ROOM = 46;
+  const LOOP_LEAD_S = 2;       // tiempo real para preparar la mano antes del tramo
+  const LOOP_TAIL_S = 0.45;    // lo que tarda en calificarse la última nota del tramo
+  const LOOP_BARS = 4;
+  const SPEED_STEP = 5, MAX_SPEED = 100;
+  const PASS_SCORE = 90;
+  const MAP_GOOD = 0.9, MAP_OK = 0.6;
+  const MAP_GOOD_COLOR = "#7cf29a", MAP_OK_COLOR = "#f2c12e", MAP_BAD_COLOR = "#ff8a80";
+  const WEAK_SEGMENTS = 3, WEAK_MIN_NOTES = 4;
+  const DRAG_MIN_PX = 6;
+  const ADJUST_MIN_MS = 25;    // por debajo de esto no vale la pena compensar
+  const PASS_MESSAGE_MS = 1500;
+  const WAIT_KEY = "midiToDlc.waitMode", AUTO_KEY = "midiToDlc.autoSpeed";
   const HIT_GLOW = "#ffd23c";
   const WRONG_COLOR = "#ff8a80";
   const WARN_S = 0.5;          // desde cuándo se avisa de la nota que llega
@@ -33,6 +45,7 @@ window.Learn = (() => {
   const BURST_S = 0.45;
   const HINT_S = 0.9;          // cuánto dura la indicación de un fallo
   const BLINK_SPEED = 22;
+  const WAIT_PULSE_MS = 180;
   const HIGHEST_FRET = 24;
   const TUNE_SMOOTH = 0.35, TUNE_OK_CENTS = 15;
   const TOLERANCE_KEY = "midiToDlc.hitWindowMs";
@@ -64,6 +77,9 @@ window.Learn = (() => {
   let feedbackTimer = null;
   let tune = 0;
   let tunePitch = null;
+  let loop = null;             // { from, to, pass, last }: el tramo que se repite
+  let waiting = null;          // la nota en la que la canción se detuvo a esperar
+  let drag = null;
 
   /* ---------- Datos ---------- */
   function buildGems(source) {
@@ -312,6 +328,7 @@ window.Learn = (() => {
       const silent = gem.state === "pending" ? gem.wrong == null && !gem.partial && gem.offMs == null : gem.reason === "silent";
       if (silent) gem.notes.forEach(n => blink.set(n.string, 0.6 + 0.4 * Math.sin(age * BLINK_SPEED)));
     }
+    if (waiting) waiting.notes.forEach(n => blink.set(n.string, 0.35 + 0.25 * Math.sin(performance.now() / WAIT_PULSE_MS)));
     return blink;
   }
 
@@ -418,21 +435,40 @@ window.Learn = (() => {
     const size = box.w / progress.length;
     progress.forEach((seg, i) => {
       const x = box.x + i * size;
-      const judged = seg.gems.filter(n => n.state === "hit" || n.state === "miss");
-      const hits = judged.filter(n => n.state === "hit").length;
+      const score = segmentScore(seg.gems);
       g.fillStyle = "rgba(255,255,255,.06)";
       g.fillRect(x, box.y, size - 1.5, box.h);
       if (seg.gems.length) {
-        g.fillStyle = PROGRESS_COLOR;
-        g.globalAlpha = seg.to <= pos && judged.length ? 0.25 + 0.75 * hits / judged.length : seg.from <= pos ? 1 : 0.45;
+        g.fillStyle = score == null ? PROGRESS_COLOR : score >= MAP_GOOD ? MAP_GOOD_COLOR : score >= MAP_OK ? MAP_OK_COLOR : MAP_BAD_COLOR;
+        g.globalAlpha = score != null ? 1 : seg.from <= pos ? 0.7 : 0.45;
         g.fillRect(x, box.y, size - 1.5, box.h);
         g.globalAlpha = 1;
       }
     });
-    const x = box.x + Math.min(pos / (lastEnd || 1), 1) * box.w;
+    const xAt = (t) => box.x + Math.min(Math.max(t, 0) / (lastEnd || 1), 1) * box.w;
+    if (loop) {
+      g.strokeStyle = ANCHOR_COLOR; g.lineWidth = 2;
+      g.strokeRect(xAt(loop.from), box.y - 4, xAt(loop.to) - xAt(loop.from), box.h + 8);
+    }
+    if (drag) {
+      g.fillStyle = "rgba(47,208,232,.35)";
+      g.fillRect(Math.min(drag.a, drag.b), box.y - 4, Math.abs(drag.b - drag.a), box.h + 8);
+    }
     g.fillStyle = HIT_COLOR;
-    g.fillRect(x - 1, box.y - 3, 2, box.h + 6);
+    g.fillRect(xAt(pos) - 1, box.y - 3, 2, box.h + 6);
   }
+
+  /* Parte de las notas calificadas que salió bien a la primera; null si aún no hay ninguna */
+  function segmentScore(list) {
+    const judged = list.filter(n => n.state === "hit" || n.state === "miss");
+    if (!judged.length) return null;
+    return judged.filter(n => n.state === "hit" && !n.retried).length / judged.length;
+  }
+
+  const scoreOf = (s) => {
+    const total = s.hits + s.misses;
+    return total ? Math.round((s.hits - s.retries) / total * 100) : null;
+  };
 
   function updateCamera(pos, dt) {
     const anchor = anchorAt(pos + CAMERA_LOOK_S);
@@ -472,14 +508,14 @@ window.Learn = (() => {
     }
     if (judge) {
       const s = judge.stats;
-      const total = s.hits + s.misses;
-      $("lnScore").textContent = total ? `${Math.round(s.hits / total * 100)}%` : "—";
+      const score = scoreOf(s);
+      $("lnScore").textContent = score == null ? "—" : `${score}%`;
       $("lnStreak").textContent = s.streak;
     }
     $("lnTime").textContent = `${formatTime(pos)} / ${formatTime(lastEnd)}`;
     $("lnMeter").style.setProperty("--level", String(Math.min(1, (tracker?.level || 0) * LEVEL_SCALE)));
     $("lnPlayIcon").setAttribute("d", api().isPlaying() ? "M3 1.5h3.5v13H3zM9.5 1.5H13v13H9.5z" : "M3 1.5v13l11-6.5z");
-    $("lnPlay").setAttribute("aria-label", api().isPlaying() ? "Pausar" : "Reproducir");
+    $("lnPlay").setAttribute("aria-label", waiting ? "Saltar esta nota" : api().isPlaying() ? "Pausar" : "Reproducir");
   }
 
   const formatTime = (s) => `${Math.floor(Math.max(s, 0) / 60)}:${String(Math.floor(Math.max(s, 0) % 60)).padStart(2, "0")}`;
@@ -502,8 +538,13 @@ window.Learn = (() => {
     drawHints(view.g, view, pos, count);
     drawProgress(view.g, view, pos);
     updateHud(pos);
-    // Con el margen justo antes del final, para que la reproducción no se detenga sola antes del resultado
-    if (!finished && api().isPlaying() && pos >= Math.min(lastEnd + END_PAUSE_S, api().duration() - 0.1)) finish();
+    if (api().isPlaying() && !waiting) {
+      const pendingGem = judge && $("lnWait").checked ? judge.current() : null;
+      if (pendingGem && pos >= pendingGem.t) startWait(pendingGem);
+      else if (loop && pos >= Math.min(loop.to + LOOP_TAIL_S * api().rate(), api().duration() - 0.1)) endPass();
+      // Con el margen justo antes del final, para que la reproducción no se detenga sola antes del resultado
+      else if (!loop && !finished && pos >= Math.min(lastEnd + END_PAUSE_S, api().duration() - 0.1)) finish();
+    }
     frameId = requestAnimationFrame(frame);
   }
 
@@ -523,6 +564,14 @@ window.Learn = (() => {
     if (!result) return;
     heard = result.midi;
     const ctx = api().audioContext();
+    if (judge && waiting) {
+      judge.listen(waiting, { onset: result.onset != null, midi: result.midi, chroma: result.chroma });
+      if (waiting.state === "hit") {
+        waiting = null;
+        api().resume();
+      }
+      return;
+    }
     if (!judge || !api().isPlaying()) return;
     const rate = api().rate();
     const songAt = (t) => api().position() - (ctx.currentTime - t + totalLatency(ctx)) * rate;
@@ -591,16 +640,25 @@ window.Learn = (() => {
   function setStartMessage(text) { $("lnStartMsg").textContent = text; }
 
   /* ---------- Sesión ---------- */
-  function showFeedback(text, kind) {
+  /* Sin duración, se queda hasta el siguiente mensaje */
+  function showFeedback(text, kind, ms = 700) {
     const box = $("lnFeedback");
     box.textContent = text;
     box.className = "ln-feedback show " + kind;
     clearTimeout(feedbackTimer);
-    feedbackTimer = setTimeout(() => { box.className = "ln-feedback"; }, 700);
+    if (ms) feedbackTimer = setTimeout(hideFeedback, ms);
+  }
+
+  function hideFeedback() {
+    clearTimeout(feedbackTimer);
+    $("lnFeedback").className = "ln-feedback";
   }
 
   function onResult(gem) {
-    if (gem.state === "hit") {
+    if (gem.state === "hit" && gem.waited) {
+      gem.notes.forEach(n => flashes.push({ string: n.string, power: 1 }));
+      showFeedback(gem.retried ? "¡Ahora sí!" : "¡Bien!", "good");
+    } else if (gem.state === "hit") {
       const off = Math.round(gem.errorMs);
       gem.notes.forEach(n => flashes.push({ string: n.string, power: 1 }));
       if (Math.abs(off) <= window.NoteJudge.PERFECT_MS) showFeedback("¡Perfecto!", "good");
@@ -626,16 +684,147 @@ window.Learn = (() => {
   }
 
   function restart(pos = firstPosition()) {
+    stopWaiting();
     finished = false;
+    if (loop) {
+      loop.pass = 1;
+      loop.last = null;
+      goToLoopStart();
+      updateLoopUi();
+      return;
+    }
     judge?.reset(pos);
     api().seek(pos);
   }
 
   function seekTo(pos) {
     pos = Math.max(0, Math.min(pos, lastEnd));
+    stopWaiting();
     finished = false;
-    judge?.reset(pos);
+    if (loop && (pos < loopStart() || pos > loop.to)) clearLoop();
+    if (loop) judge?.reset(Math.max(pos, loop.from), loop.to);
+    else judge?.reset(pos);
     api().seek(pos);
+  }
+
+  /* ---------- Modo espérame ---------- */
+  function startWait(gem) {
+    waiting = gem;
+    api().pause();
+    api().seek(gem.t);
+    judge.beginWait(gem);
+    showFeedback(`Te espero: ${namesOf(gem.pitches)}`, "off", 0);
+  }
+
+  function stopWaiting() {
+    if (!waiting) return;
+    waiting = null;
+    hideFeedback();
+  }
+
+  function onWrongWhileWaiting(gem) {
+    if (gem.partial) showFeedback("Acorde incompleto: inténtalo de nuevo", "bad", 0);
+    else showFeedback(`Sonó ${api().noteName(gem.wrong)} = ${api().latinName(gem.wrong)}: inténtalo de nuevo`, "bad", 0);
+  }
+
+  /* ---------- Repetir un tramo ---------- */
+  const downbeats = () => api().beats().filter(b => b[1]).map(b => b[0] / 1000 + api().offsetS());
+
+  /* A compases completos, si la canción los tiene */
+  function snapRange(a, b) {
+    const bars = downbeats();
+    const from = bars.filter(t => t <= a).pop() ?? a;
+    const to = bars.find(t => t >= b) ?? Math.min(b, lastEnd);
+    return { from, to };
+  }
+
+  const loopStart = () => Math.max(0, loop.from - LOOP_LEAD_S * api().rate());
+
+  function goToLoopStart() {
+    judge?.reset(loop.from, loop.to);
+    api().seek(loopStart());
+  }
+
+  function setLoop(a, b) {
+    const { from, to } = snapRange(a, b);
+    if (!gems.some(g => g.t >= from && g.t < to)) {
+      showFeedback("Ese tramo no tiene notas", "off");
+      return false;
+    }
+    stopWaiting();
+    finished = false;
+    $("lnResult").hidden = true;
+    loop = { from, to, pass: 1, last: null };
+    goToLoopStart();
+    updateLoopUi();
+    return true;
+  }
+
+  function clearLoop() {
+    loop = null;
+    updateLoopUi();
+  }
+
+  function toggleLoop() {
+    if (loop) {
+      const pos = api().position();
+      clearLoop();
+      judge?.reset(pos);
+      return;
+    }
+    const pos = Math.max(api().position(), gems[0]?.t ?? 0);
+    const bars = downbeats();
+    const first = bars.findIndex(t => t > pos);
+    const end = first < 0 ? lastEnd : bars[first + LOOP_BARS - 1] ?? lastEnd;
+    setLoop(pos, end);
+  }
+
+  function endPass() {
+    const score = judge ? scoreOf(judge.stats) : null;
+    if (score != null) {
+      loop.last = score;
+      const speed = Math.round(api().rate() * 100);
+      if (score < PASS_SCORE) showFeedback(`${score}%: otra vuelta`, "off", PASS_MESSAGE_MS);
+      else if (speed < MAX_SPEED && $("lnAuto").checked) {
+        const next = Math.min(MAX_SPEED, speed + SPEED_STEP);
+        api().setRate(next);
+        $("lnRate").value = String(next);
+        showFeedback(`${score}%: sube a ${next}%`, "good", PASS_MESSAGE_MS);
+      } else showFeedback(`${score}%: ¡tramo dominado!`, "good", PASS_MESSAGE_MS);
+    }
+    loop.pass++;
+    goToLoopStart();
+    updateLoopUi();
+  }
+
+  function updateLoopUi() {
+    $("lnLoop").setAttribute("aria-pressed", String(!!loop));
+    $("lnLoopInfo").hidden = !loop;
+    if (!loop) return;
+    $("lnLoopRange").textContent = `${formatTime(loop.from)} – ${formatTime(loop.to)}`;
+    $("lnLoopPass").textContent = `Vuelta ${loop.pass}` + (loop.last == null ? "" : ` · última ${loop.last}%`);
+  }
+
+  /* El pedazo con más errores, para sugerir repetirlo */
+  function weakestStretch() {
+    let worst = null;
+    for (let i = 0; i + WEAK_SEGMENTS <= progress.length; i++) {
+      const part = progress.slice(i, i + WEAK_SEGMENTS);
+      const list = part.flatMap(seg => seg.gems).filter(n => n.state === "hit" || n.state === "miss");
+      if (list.length < WEAK_MIN_NOTES) continue;
+      const score = segmentScore(list);
+      if (score < MAP_GOOD && (!worst || score < worst.score)) worst = { from: part[0].from, to: part[WEAK_SEGMENTS - 1].to, score };
+    }
+    return worst;
+  }
+
+  function offerWeakStretch() {
+    const weak = weakestStretch();
+    $("lnWeak").hidden = !weak;
+    if (!weak) return;
+    $("lnWeak").dataset.from = weak.from;
+    $("lnWeak").dataset.to = weak.to;
+    $("lnWeak").textContent = `Repetir lo más difícil: ${formatTime(weak.from)} – ${formatTime(weak.to)} (${Math.round(weak.score * 100)}%)`;
   }
 
   function selectTab(source) {
@@ -677,6 +866,11 @@ window.Learn = (() => {
     anchors = buildAnchors(gems);
     progress = buildProgress(gems);
     judge = withMic ? new window.NoteJudge(gems, onResult) : null;
+    if (judge) judge.onWrong = onWrongWhileWaiting;
+    loop = null;
+    waiting = null;
+    updateLoopUi();
+    $("lnWait").disabled = !withMic;
     applyTolerance();
     gems.forEach(g => { g.state = g.state || "pending"; });
     finished = false;
@@ -695,6 +889,7 @@ window.Learn = (() => {
     api().pause();
     const s = judge?.stats;
     $("lnResult").hidden = false;
+    $("lnWeak").hidden = true;
     if (!s) {
       $("lnSummary").textContent = "Terminaste la canción. Con el micrófono encendido verás cuántas notas acertaste.";
       $("lnDetails").textContent = "";
@@ -708,14 +903,24 @@ window.Learn = (() => {
       $("lnAdjust").hidden = true;
       return;
     }
-    const pct = Math.round(s.hits / total * 100);
-    const mean = s.hits ? Math.round(s.totalError / s.hits) : 0;
+    const pct = scoreOf(s);
+    const timed = s.hits - s.waited;
+    const mean = timed ? Math.round(s.totalError / timed) : 0;
+    offerWeakStretch();
+    if (s.waited) {
+      // Con la canción esperándote no hay tiempo que medir, y el resultado no compite con el récord
+      $("lnSummary").textContent = `${pct}% · ${s.hits - s.retries} de ${total} a la primera`;
+      $("lnDetails").textContent = `Con espera no se mide el tiempo. Reintentos en ${s.retries} ${s.retries === 1 ? "nota" : "notas"} · Mejor racha ${s.bestStreak}`;
+      $("lnAdjust").hidden = true;
+      return;
+    }
     $("lnSummary").textContent = `${pct}% · ${s.hits} de ${total} notas`;
     $("lnDetails").textContent = `Perfectas ${s.perfect} · Bien ${s.good} · Tempranas ${s.early} · Tardías ${s.late} · Mejor racha ${s.bestStreak}`;
     $("lnAdjust").hidden = !s.hits;
     $("lnAdjust").dataset.mean = mean;
-    $("lnAdjust").textContent = mean === 0 ? "Vas justo a tiempo" : `Vas ${Math.abs(mean)} ms ${mean > 0 ? "tarde" : "temprano"} en promedio: compensar`;
-    $("lnAdjust").disabled = mean === 0;
+    const onTime = Math.abs(mean) < ADJUST_MIN_MS;
+    $("lnAdjust").textContent = onTime ? "Vas justo a tiempo" : `Vas ${Math.abs(mean)} ms ${mean > 0 ? "tarde" : "temprano"} en promedio: compensar`;
+    $("lnAdjust").disabled = onTime;
     if (tab && pct > (best[tab.key] || 0)) {
       best[tab.key] = pct;
       window.Library.touch();
@@ -733,6 +938,8 @@ window.Learn = (() => {
     $("lnLatency").value = readLatency();
     $("lnTolerance").value = String(readTolerance());
     if (!$("lnTolerance").value) $("lnTolerance").value = String(DEFAULT_TOLERANCE_MS);
+    $("lnWait").checked = readFlag(WAIT_KEY, false);
+    $("lnAuto").checked = readFlag(AUTO_KEY, true);
     $("lnRate").value = String(Math.round(p.rate() * 100));
     if (!$("lnRate").value) { $("lnRate").value = "100"; p.setRate(100); }
     open = true;
@@ -758,6 +965,10 @@ window.Learn = (() => {
     p.pause();
     stopMic();
     judge = null;
+    loop = null;
+    waiting = null;
+    drag = null;
+    hideFeedback();
     $("learn").hidden = true;
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     p.setRate(Math.round(saved.rate * 100));
@@ -782,7 +993,25 @@ window.Learn = (() => {
     if (judge) judge.hitWindow = Number($("lnTolerance").value) / 1000;
   }
 
+  function readFlag(key, fallback) {
+    try {
+      const value = localStorage.getItem(key);
+      return value == null ? fallback : value === "1";
+    } catch { return fallback; }
+  }
+
+  function writeFlag(key, value) {
+    try { localStorage.setItem(key, value ? "1" : "0"); } catch {}
+  }
+
   function togglePlay() {
+    if (waiting) {
+      const gem = waiting;
+      waiting = null;
+      judge.skipWait(gem);
+      api().resume();
+      return;
+    }
     if (finished) { $("lnResult").hidden = true; restart(); }
     api().isPlaying() ? api().pause() : api().play();
   }
@@ -795,6 +1024,7 @@ window.Learn = (() => {
     else if (ev.key === "ArrowLeft") { ev.preventDefault(); seekTo(api().position() - SEEK_STEP_S); }
     else if (ev.key === "ArrowRight") { ev.preventDefault(); seekTo(api().position() + SEEK_STEP_S); }
     else if (ev.key.toLowerCase() === "r") restart();
+    else if (ev.key.toLowerCase() === "l") toggleLoop();
   }
 
   function init() {
@@ -823,12 +1053,45 @@ window.Learn = (() => {
       $("lnAdjust").disabled = true;
       $("lnAdjust").textContent = "Compensado: aplica desde la próxima vez";
     });
-    $("lnCanvas").addEventListener("click", (ev) => {
-      const r = $("lnCanvas").getBoundingClientRect();
+    $("lnLoop").addEventListener("click", toggleLoop);
+    $("lnWait").addEventListener("change", () => {
+      writeFlag(WAIT_KEY, $("lnWait").checked);
+      if (waiting && !$("lnWait").checked) {
+        stopWaiting();
+        api().resume();
+      }
+    });
+    $("lnAuto").addEventListener("change", () => writeFlag(AUTO_KEY, $("lnAuto").checked));
+    $("lnWeak").addEventListener("click", () => {
+      if (setLoop(Number($("lnWeak").dataset.from), Number($("lnWeak").dataset.to))) api().play();
+    });
+    // En la barra de arriba: un clic salta, arrastrar elige el tramo que se repite
+    const canvas = $("lnCanvas");
+    const barTime = (x) => {
+      const box = progressBox({ W: canvas.getBoundingClientRect().width });
+      return Math.max(0, Math.min((x - box.x) / box.w, 1)) * lastEnd;
+    };
+    const canvasX = (ev) => ev.clientX - canvas.getBoundingClientRect().left;
+    canvas.addEventListener("pointerdown", (ev) => {
+      if (!$("lnStart").hidden || !$("lnResult").hidden) return;
+      const r = canvas.getBoundingClientRect();
       const box = progressBox({ W: r.width });
       const x = ev.clientX - r.left, y = ev.clientY - r.top;
-      if (y >= box.y - 6 && y <= box.y + box.h + 6 && x >= box.x && x <= box.x + box.w) seekTo((x - box.x) / box.w * lastEnd);
+      if (y < box.y - 6 || y > box.y + box.h + 6 || x < box.x || x > box.x + box.w) return;
+      drag = { a: x, b: x };
+      try { canvas.setPointerCapture(ev.pointerId); } catch {}
     });
+    canvas.addEventListener("pointermove", (ev) => {
+      if (drag) drag.b = canvasX(ev);
+    });
+    canvas.addEventListener("pointerup", (ev) => {
+      if (!drag) return;
+      const { a } = drag, b = canvasX(ev);
+      drag = null;
+      if (Math.abs(b - a) < DRAG_MIN_PX) seekTo(barTime(b));
+      else setLoop(barTime(Math.min(a, b)), barTime(Math.max(a, b)));
+    });
+    canvas.addEventListener("pointercancel", () => { drag = null; });
     document.addEventListener("keydown", onKey);
   }
 

@@ -183,6 +183,8 @@
   const PERFECT_S = 0.05, GOOD_S = 0.1;
   const DECIDE_S = 0.25;          // cuánto después del ataque se sigue esperando a que la nota se defina
   const STABLE_FRAMES = 2;
+  const WRONG_FRAMES = 3;
+  const ATTACK_SETTLE_FRAMES = 7;  // al atacar, la ventana de análisis aún tiene la nota anterior
   const FRAME_LAG_S = 0.045;      // una nota nueva se ve en el análisis cuando ya llenó media ventana
   const PITCH_TOLERANCE = 0.6;
   const OCTAVE = 12;
@@ -200,15 +202,22 @@
       this.reset(0);
     }
 
-    reset(fromPos) {
-      this.stats = { hits: 0, misses: 0, perfect: 0, good: 0, early: 0, late: 0, totalError: 0, streak: 0, bestStreak: 0 };
+    /* Desde fromPos en adelante, o solo el tramo hasta toPos: lo ya calificado fuera del tramo se conserva para el mapa */
+    reset(fromPos, toPos = Infinity) {
+      this.stats = { hits: 0, misses: 0, perfect: 0, good: 0, early: 0, late: 0, totalError: 0, streak: 0, bestStreak: 0, retries: 0, waited: 0 };
       this.next = 0;
       this.onset = null;
       this.pitchStart = null;
       this.lastHeard = null;
       this.sameFrames = 0;
+      this.waitAttack = false;
       this.gems.forEach(g => {
-        g.state = g.t >= fromPos ? "pending" : "skipped";
+        const inside = g.t >= fromPos && g.t < toPos;
+        if (!inside && toPos !== Infinity) {
+          if (g.state === "pending") g.state = "skipped";
+          return;
+        }
+        g.state = inside ? "pending" : "skipped";
         g.match = 0;
         g.errorMs = null;
         g.wrong = null;      // la nota que sonó en su lugar
@@ -217,8 +226,71 @@
         g.offMs = null;      // la nota correcta, fuera de tiempo
         g.reason = null;
         g.hitAt = null;
+        g.waited = false;
+        g.retried = false;
       });
-      while (this.next < this.gems.length && this.gems[this.next].state === "skipped") this.next++;
+      this.current();
+    }
+
+    /* La primera nota que falta por tocar */
+    current() {
+      while (this.next < this.gems.length && this.gems[this.next].state !== "pending") this.next++;
+      return this.gems[this.next] || null;
+    }
+
+    /* Modo espérame: la canción se detuvo en esta nota; lo que ya venía sonando no cuenta como tocarla */
+    beginWait(gem) {
+      this.waitAttack = false;
+      this.onset = null;
+      this.pitchStart = null;
+      this.sameFrames = 0;
+      gem.match = 0;
+      gem.waited = true;
+    }
+
+    startAttack() {
+      if (!this.waitAttack) this.attackFrames = 0;
+      this.waitAttack = true;
+    }
+
+    listen(gem, frame) {
+      const rounded = frame.midi == null ? null : Math.round(frame.midi);
+      if (rounded !== this.lastHeard) {
+        this.lastHeard = rounded;
+        this.sameFrames = 0;
+        if (rounded != null) this.startAttack();
+      }
+      this.sameFrames++;
+      this.attackFrames++;
+      if (frame.onset) this.startAttack();
+      const matched = this.matches(gem, frame);
+      gem.match = matched ? gem.match + 1 : 0;
+      if (matched) {
+        if (!this.waitAttack || gem.match < STABLE_FRAMES) return;
+        gem.state = "hit";
+        gem.hitAt = performance.now();
+        gem.wrong = null;
+        gem.partial = false;
+        this.record(gem);
+        return;
+      }
+      const chord = gem.pitches.length > 1;
+      if (!this.waitAttack || this.attackFrames < ATTACK_SETTLE_FRAMES || this.sameFrames < WRONG_FRAMES || (chord ? !frame.chroma : rounded == null)) return;
+      // Cada ataque es un solo intento
+      this.waitAttack = false;
+      if (chord) gem.partial = true;
+      else gem.wrong = rounded;
+      if (!gem.retried) this.stats.retries++;
+      gem.retried = true;
+      this.stats.streak = 0;
+      this.onWrong?.(gem);
+    }
+
+    /* Se la saltó sin tocarla */
+    skipWait(gem) {
+      gem.state = "miss";
+      gem.reason = gem.wrong != null || gem.partial ? "wrong" : "silent";
+      this.record(gem);
     }
 
     matches(gem, frame) {
@@ -305,7 +377,12 @@
 
     record(gem) {
       const s = this.stats;
-      if (gem.state === "hit") {
+      if (gem.state === "hit" && gem.waited) {
+        s.hits++;
+        s.waited++;
+        s.streak++;
+        s.bestStreak = Math.max(s.bestStreak, s.streak);
+      } else if (gem.state === "hit") {
         const off = Math.abs(gem.errorMs) / 1000;
         s.hits++;
         s.totalError += gem.errorMs;

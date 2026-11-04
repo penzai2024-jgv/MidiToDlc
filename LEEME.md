@@ -52,6 +52,12 @@ Abajo cambias la velocidad, el sonido (original, sintetizador o ambos) y si suen
 
 Si tocando a tiempo te marca siempre tarde o temprano, es la demora de tu equipo: el resultado ofrece compensarla, y también puedes ajustar **Latencia** a mano.
 
+Para practicar:
+- **Repetir un tramo:** arrastra sobre la barra de arriba, o pulsa **Tramo** (o L) para repetir 4 compases desde donde vas. Un clic en la barra sigue saltando a ese punto.
+- **Subir de velocidad:** al repetir un tramo con 90% o más, la velocidad sube 5%, hasta llegar al 100%. Se puede apagar en **Ajustes**.
+- **Espérame:** la canción se detiene en cada nota hasta que la toques. Si te trabas, Espacio salta la nota. El porcentaje cuenta las notas acertadas a la primera, no se mide el tiempo y no cuenta para tu récord.
+- **Mapa de errores:** la barra de arriba se pinta en verde (90% o más), amarillo (60% o más) o rojo por partes. Al terminar, el resultado ofrece repetir lo más difícil.
+
 En **Ajustes** están la entrada, la **Latencia** y el **Margen** (Estricto 100 ms, Normal 150 ms, Amplio 220 ms), que dice cuánto antes o después todavía cuenta como acierto.
 
 Límites: el micrófono oye la nota pero no la cuerda, así que tocarla en otra cuerda también cuenta como acierto. La misma nota en otra octava también cuenta, y en un power chord tocar solo la nota grave puede pasar por el acorde. Los acordes exigen al menos tres cuartas partes de sus notas distintas.
