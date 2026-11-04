@@ -193,6 +193,12 @@
   const CHORD_PRESENT = 0.3;       // frente a la nota más fuerte
   const CHORD_INSIDE = 0.55;       // parte del sonido que debe caer en notas del acorde
 
+  const POINTS_PERFECT = 100, POINTS_GOOD = 75, POINTS_OFF = 50;
+  const MILESTONES = [10, 25, 50, 100];
+
+  /* ×1 sin racha; cada hito sube uno */
+  const multiplier = (streak) => 1 + MILESTONES.filter(m => streak >= m).length;
+
   class NoteJudge {
     /* gems: [{ t, pitches }] en orden. rate: velocidad de reproducción; las ventanas se miden en tiempo real */
     constructor(gems, onResult) {
@@ -204,7 +210,7 @@
 
     /* Desde fromPos en adelante, o solo el tramo hasta toPos: lo ya calificado fuera del tramo se conserva para el mapa */
     reset(fromPos, toPos = Infinity) {
-      this.stats = { hits: 0, misses: 0, perfect: 0, good: 0, early: 0, late: 0, totalError: 0, streak: 0, bestStreak: 0, retries: 0, waited: 0 };
+      this.stats = { hits: 0, misses: 0, perfect: 0, good: 0, early: 0, late: 0, totalError: 0, streak: 0, bestStreak: 0, retries: 0, waited: 0, points: 0 };
       this.next = 0;
       this.onset = null;
       this.pitchStart = null;
@@ -388,6 +394,7 @@
         s.totalError += gem.errorMs;
         s.streak++;
         s.bestStreak = Math.max(s.bestStreak, s.streak);
+        s.points += (off <= PERFECT_S ? POINTS_PERFECT : off <= GOOD_S ? POINTS_GOOD : POINTS_OFF) * multiplier(s.streak);
         if (off <= PERFECT_S) s.perfect++;
         else if (off <= GOOD_S) s.good++;
         else if (gem.errorMs < 0) s.early++;
@@ -401,6 +408,8 @@
   }
 
   Object.assign(window, { PitchTracker, NoteJudge });
+  NoteJudge.multiplier = multiplier;
+  NoteJudge.MILESTONES = MILESTONES;
   NoteJudge.PERFECT_MS = PERFECT_S * 1000;
   NoteJudge.GOOD_MS = GOOD_S * 1000;
   PitchTracker.BLOCK_SIZE = BLOCK_SIZE;

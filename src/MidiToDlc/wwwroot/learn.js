@@ -26,6 +26,17 @@ window.Learn = (() => {
   const GEM_NUMBER_SIZE = 30, GEM_NUMBER_MIN = 10;
   const GEM_NUMBER_EDGE = "#050709";
   const NUMBERS_ROOM = 46;
+  const LEVELS = 5;            // el último nivel son todas las notas
+  const SECTION_BARS = 4;
+  const FALLBACK_BAR_S = 2;    // sin compases en el MIDI, los pedazos van por tiempo
+  const BEAT_TOLERANCE_S = 0.04;
+  const PHRASE_GAP_S = 0.5;
+  const LEVEL_UP_SCORE = 0.9, LEVEL_DOWN_SCORE = 0.5;
+  const STAR_SCORES = [60, 75, 90, 98];
+  const MANY_NOTES_SHARE = 0.5;
+  const HISTORY_MAX = 30, HISTORY_SHOWN = 5, RECORDS_SHOWN = 3;
+  const MILESTONE_MS = 1500;
+  const ALL_NOTES = String(LEVELS);
   const LOOP_LEAD_S = 2;       // tiempo real para preparar la mano antes del tramo
   const LOOP_TAIL_S = 0.45;    // lo que tarda en calificarse la última nota del tramo
   const LOOP_BARS = 4;
@@ -72,6 +83,14 @@ window.Learn = (() => {
   let finished = false;
   let saved = null;            // cómo estaba la vista previa, para dejarla igual al salir
   let best = {};
+  let records = {};            // por instrumento: "velocidad|nivel" → { pct, points, stars, date }
+  let history = {};            // por instrumento: los intentos completos, del más viejo al más nuevo
+  let adaptive = {};           // por instrumento: el nivel de cada sección
+  let levelChoice = ALL_NOTES; // "1"…"5" o "auto"
+  let allGems = [];
+  let sectionLevels = [];
+  let wholeRun = false;        // de principio a fin, sin saltar: lo único que cuenta para el récord
+  let runSpeed = 100;
   let lastTabKey = null;
   let chordSoon = false;
   let feedbackTimer = null;
@@ -96,6 +115,66 @@ window.Learn = (() => {
       }
     });
     return list;
+  }
+
+  /* Qué tan fuerte es cada nota dentro del compás: en el tiempo fuerte, larga, o la primera de una frase */
+  function assignLevels(list) {
+    const off = api().offsetS();
+    const beatTimes = api().beats().map(b => ({ t: b[0] / 1000 + off, down: !!b[1] }));
+    const bars = beatTimes.filter(b => b.down).map(b => b.t);
+    const measures = new Map();
+    let beat = 0, bar = 0;
+    list.forEach((gem, i) => {
+      while (beat + 1 < beatTimes.length && beatTimes[beat + 1].t <= gem.t + BEAT_TOLERANCE_S) beat++;
+      while (bar < bars.length && bars[bar] <= gem.t + BEAT_TOLERANCE_S) bar++;
+      const now = beatTimes[beat], next = beatTimes[beat + 1];
+      let strength = 0;
+      if (now && Math.abs(gem.t - now.t) <= BEAT_TOLERANCE_S) strength = now.down ? 3 : 2;
+      else if (now && next && Math.abs(gem.t - (now.t + next.t) / 2) <= BEAT_TOLERANCE_S) strength = 1;
+      const previous = list[i - 1];
+      const startsPhrase = !previous || gem.t - (previous.t + previous.dur) > PHRASE_GAP_S;
+      gem.strength = strength + Math.min(gem.dur, 1) + (startsPhrase ? 1 : 0) + (gem.pitches.length > 1 ? 0.5 : 0);
+      const measure = bars.length < 2 ? Math.floor(gem.t / FALLBACK_BAR_S) : bar;
+      gem.section = Math.floor(measure / SECTION_BARS);
+      if (!measures.has(measure)) measures.set(measure, []);
+      measures.get(measure).push(gem);
+    });
+    // Por compás, para que ninguno se quede vacío en los niveles bajos
+    measures.forEach(group => {
+      [...group].sort((a, b) => b.strength - a.strength || a.t - b.t).forEach((gem, i) => {
+        gem.level = Math.floor(i / group.length * LEVELS) + 1;
+      });
+    });
+  }
+
+  const levelLimit = (gem) => levelChoice === "auto" ? sectionLevels[gem.section] || 1 : Number(levelChoice);
+
+  /* Las notas que se tocan según el nivel; lo demás se dibuja y califica como si no existiera */
+  function rebuildVisible() {
+    gems = allGems.filter(g => g.level <= levelLimit(g));
+    gems.forEach(g => { g.state = g.state || "pending"; });
+    anchors = buildAnchors(gems);
+    progress = buildProgress(gems);
+    if (judge) judge.gems = gems;
+    updateMastery();
+  }
+
+  function prepareTab() {
+    allGems = buildGems(tab);
+    const last = allGems[allGems.length - 1];
+    lastEnd = last ? last.t + last.dur : api().duration();
+    assignLevels(allGems);
+    const count = last ? Math.max(...allGems.map(g => g.section)) + 1 : 0;
+    const known = adaptive[tab.key];
+    sectionLevels = known?.length === count ? known : new Array(count).fill(1);
+    rebuildVisible();
+  }
+
+  /* Cuánto de la canción ya se muestra en Adaptable */
+  function updateMastery() {
+    const on = levelChoice === "auto" && allGems.length > 0;
+    $("lnMasteryBox").hidden = !on;
+    if (on) $("lnMastery").textContent = `${Math.round(allGems.filter(g => g.level <= levelLimit(g)).length / allGems.length * 100)}%`;
   }
 
   /* Dónde va la mano en cada tramo: se dibuja como una caja en el piso del mástil */
@@ -511,6 +590,8 @@ window.Learn = (() => {
       const score = scoreOf(s);
       $("lnScore").textContent = score == null ? "—" : `${score}%`;
       $("lnStreak").textContent = s.streak;
+      $("lnPoints").textContent = s.points.toLocaleString("es");
+      $("lnMult").textContent = `×${window.NoteJudge.multiplier(s.streak)}`;
     }
     $("lnTime").textContent = `${formatTime(pos)} / ${formatTime(lastEnd)}`;
     $("lnMeter").style.setProperty("--level", String(Math.min(1, (tracker?.level || 0) * LEVEL_SCALE)));
@@ -676,16 +757,37 @@ window.Learn = (() => {
     } else {
       showFeedback(`No sonó · cuerda ${tab.openStrings.length - gem.notes[0].string}`, "bad");
     }
+    if (gem.state === "hit" && !gem.waited && window.NoteJudge.MILESTONES.includes(judge.stats.streak)) {
+      showFeedback(`¡Racha de ${judge.stats.streak}! ×${window.NoteJudge.multiplier(judge.stats.streak)}`, "mile", MILESTONE_MS);
+    }
+    adaptSection(gem);
+  }
+
+  /* Adaptable: al terminar una sección completa, la próxima vez trae más notas o menos */
+  function adaptSection(gem) {
+    if (levelChoice !== "auto" || gem.waited) return;
+    const list = gems.filter(g => g.section === gem.section);
+    if (!list.every(g => g.state === "hit" || g.state === "miss")) return;
+    const score = segmentScore(list);
+    const level = sectionLevels[gem.section];
+    const next = score >= LEVEL_UP_SCORE ? Math.min(LEVELS, level + 1) : score < LEVEL_DOWN_SCORE ? Math.max(1, level - 1) : level;
+    if (next === level) return;
+    sectionLevels[gem.section] = next;
+    adaptive[tab.key] = sectionLevels;
+    updateMastery();
+    window.Library.touch();
+    if (next > level) showFeedback("¡Esta parte tendrá más notas!", "mile", MILESTONE_MS);
   }
 
   function firstPosition() {
-    const first = gems[0]?.t ?? 0;
+    const first = allGems[0]?.t ?? 0;
     return Math.max(first - LEAD_IN_S, 0);
   }
 
   function restart(pos = firstPosition()) {
     stopWaiting();
     finished = false;
+    rebuildVisible();
     if (loop) {
       loop.pass = 1;
       loop.last = null;
@@ -693,6 +795,8 @@ window.Learn = (() => {
       updateLoopUi();
       return;
     }
+    wholeRun = true;
+    runSpeed = Math.round(api().rate() * 100);
     judge?.reset(pos);
     api().seek(pos);
   }
@@ -701,6 +805,7 @@ window.Learn = (() => {
     pos = Math.max(0, Math.min(pos, lastEnd));
     stopWaiting();
     finished = false;
+    wholeRun = false;
     if (loop && (pos < loopStart() || pos > loop.to)) clearLoop();
     if (loop) judge?.reset(Math.max(pos, loop.from), loop.to);
     else judge?.reset(pos);
@@ -741,6 +846,7 @@ window.Learn = (() => {
   const loopStart = () => Math.max(0, loop.from - LOOP_LEAD_S * api().rate());
 
   function goToLoopStart() {
+    rebuildVisible();
     judge?.reset(loop.from, loop.to);
     api().seek(loopStart());
   }
@@ -753,6 +859,7 @@ window.Learn = (() => {
     }
     stopWaiting();
     finished = false;
+    wholeRun = false;
     $("lnResult").hidden = true;
     loop = { from, to, pass: 1, last: null };
     goToLoopStart();
@@ -833,7 +940,63 @@ window.Learn = (() => {
     [...$("lnArrs").children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.key === source.key)));
     const names = source.openStrings.map(p => `${api().noteName(p)} = ${api().latinName(p)}`).join(" · ");
     $("lnTuning").textContent = `Afina así, de la cuerda grave a la aguda: ${names}.`;
-    $("lnBest").textContent = best[source.key] ? `Tu mejor resultado: ${best[source.key]}%.` : "";
+    prepareTab();
+    renderRecords();
+  }
+
+  const levelName = (choice) => choice === "auto" ? "Adaptable" : choice === ALL_NOTES ? "Todas las notas" : `Nivel ${choice}`;
+  const starText = (n) => "★".repeat(n) + "☆".repeat(5 - n);
+
+  /* Todas las notas al 100% de velocidad es lo único que da 5 estrellas */
+  function starsFor(pct, share, speed) {
+    if (!pct) return 0;
+    const earned = 1 + STAR_SCORES.filter(s => pct >= s).length;
+    const cap = (share >= 1 ? 5 : share >= MANY_NOTES_SHARE ? 4 : 3) - (speed < MAX_SPEED ? 1 : 0);
+    return Math.min(earned, cap);
+  }
+
+  function saveRun(entry) {
+    const key = `${entry.speed}|${entry.level}`;
+    const mine = records[tab.key] = records[tab.key] || {};
+    const previous = mine[key];
+    const isRecord = !previous || entry.points > previous.points;
+    if (isRecord) mine[key] = { pct: entry.pct, points: entry.points, stars: entry.stars, date: entry.date };
+    const past = history[tab.key] = history[tab.key] || [];
+    past.push(entry);
+    if (past.length > HISTORY_MAX) past.shift();
+    if (entry.pct > (best[tab.key] || 0)) best[tab.key] = entry.pct;
+    window.Library.touch();
+    renderRecords();
+    return { isRecord, previous };
+  }
+
+  function renderRecords() {
+    const line = (text, cls = "hint") => {
+      const p = document.createElement("p");
+      p.className = cls;
+      p.textContent = text;
+      return p;
+    };
+    const mine = Object.entries(records[tab.key] || {}).map(([key, r]) => {
+      const [speed, level] = key.split("|");
+      return { ...r, speed, level };
+    }).sort((a, b) => b.stars - a.stars || b.points - a.points).slice(0, RECORDS_SHOWN);
+    const past = history[tab.key] || [];
+    const rows = [];
+    if (mine.length) {
+      rows.push(line("Tus récords", "ln-rec-title"));
+      mine.forEach(r => rows.push(line(`${starText(r.stars)}  ${r.points.toLocaleString("es")} puntos · ${r.pct}% · velocidad ${r.speed}% · ${levelName(r.level)}`, "ln-rec")));
+    } else if (best[tab.key]) {
+      rows.push(line(`Tu mejor resultado: ${best[tab.key]}%.`));
+    }
+    if (past.length) {
+      rows.push(line(past.length > 1 ? `Tu historial: de ${past[0].pct}% a ${past[past.length - 1].pct}% en ${past.length} intentos` : "Tu historial", "ln-rec-title"));
+      past.slice(-HISTORY_SHOWN).reverse().forEach(h => {
+        rows.push(line(`${new Date(h.date).toLocaleDateString("es", { day: "numeric", month: "short" })} · ${starText(h.stars)} ${h.pct}% · velocidad ${h.speed}% · ${levelName(h.level)}`, "ln-rec"));
+      });
+    }
+    if (!rows.length) rows.push(line("Aún no has tocado este instrumento de principio a fin."));
+    $("lnRecords").replaceChildren(...rows);
   }
 
   function fillArrangements() {
@@ -861,10 +1024,8 @@ window.Learn = (() => {
     } else {
       stopMic();
     }
-    gems = buildGems(tab);
-    lastEnd = gems.length ? gems[gems.length - 1].t + gems[gems.length - 1].dur : api().duration();
-    anchors = buildAnchors(gems);
-    progress = buildProgress(gems);
+    judge = null;
+    prepareTab();
     judge = withMic ? new window.NoteJudge(gems, onResult) : null;
     if (judge) judge.onWrong = onWrongWhileWaiting;
     loop = null;
@@ -872,7 +1033,6 @@ window.Learn = (() => {
     updateLoopUi();
     $("lnWait").disabled = !withMic;
     applyTolerance();
-    gems.forEach(g => { g.state = g.state || "pending"; });
     finished = false;
     const anchor = anchors[0];
     if (anchor) cam = { center: (anchor.left + anchor.right) / 2, frets: Math.max(MIN_VISIBLE_FRETS, anchor.right - anchor.left + 3) };
@@ -890,6 +1050,9 @@ window.Learn = (() => {
     const s = judge?.stats;
     $("lnResult").hidden = false;
     $("lnWeak").hidden = true;
+    $("lnStars").textContent = "";
+    $("lnStars").removeAttribute("aria-label");
+    $("lnRunNote").textContent = "";
     if (!s) {
       $("lnSummary").textContent = "Terminaste la canción. Con el micrófono encendido verás cuántas notas acertaste.";
       $("lnDetails").textContent = "";
@@ -914,17 +1077,27 @@ window.Learn = (() => {
       $("lnAdjust").hidden = true;
       return;
     }
-    $("lnSummary").textContent = `${pct}% · ${s.hits} de ${total} notas`;
-    $("lnDetails").textContent = `Perfectas ${s.perfect} · Bien ${s.good} · Tempranas ${s.early} · Tardías ${s.late} · Mejor racha ${s.bestStreak}`;
+    const share = gems.length / (allGems.length || 1);
+    const stars = starsFor(pct, share, runSpeed);
+    $("lnStars").textContent = starText(stars);
+    $("lnStars").setAttribute("aria-label", `${stars} de 5 estrellas`);
+    $("lnSummary").textContent = `${s.points.toLocaleString("es")} puntos · ${pct}%`;
+    $("lnDetails").textContent = `${s.hits} de ${total} notas · Perfectas ${s.perfect} · Bien ${s.good} · Tempranas ${s.early} · Tardías ${s.late} · Mejor racha ${s.bestStreak}`;
+    if (!s.hits) {
+      $("lnRunNote").textContent = "Ninguna nota acertada: este intento no cuenta. Si estabas tocando, revisa la entrada de audio en Ajustes.";
+    } else if (wholeRun) {
+      const { isRecord, previous } = saveRun({ date: new Date().toISOString(), speed: runSpeed, level: levelChoice, pct, points: s.points, stars });
+      const capped = share < 1 || runSpeed < MAX_SPEED;
+      $("lnRunNote").textContent = (isRecord ? "¡Nuevo récord!" : `Tu récord aquí es ${previous.points.toLocaleString("es")} puntos.`)
+        + (capped ? " Las 5 estrellas son con todas las notas al 100% de velocidad." : "");
+    } else {
+      $("lnRunNote").textContent = "Saltaste partes de la canción: este intento no cuenta para el récord ni el historial.";
+    }
     $("lnAdjust").hidden = !s.hits;
     $("lnAdjust").dataset.mean = mean;
     const onTime = Math.abs(mean) < ADJUST_MIN_MS;
     $("lnAdjust").textContent = onTime ? "Vas justo a tiempo" : `Vas ${Math.abs(mean)} ms ${mean > 0 ? "tarde" : "temprano"} en promedio: compensar`;
     $("lnAdjust").disabled = onTime;
-    if (tab && pct > (best[tab.key] || 0)) {
-      best[tab.key] = pct;
-      window.Library.touch();
-    }
   }
 
   function openLearn() {
@@ -946,13 +1119,10 @@ window.Learn = (() => {
     $("learn").hidden = false;
     $("lnStart").hidden = false;
     $("lnResult").hidden = true;
+    $("lnLevel").value = levelChoice;
     fillArrangements();
     lastFrame = performance.now();
     if (!tab) return;
-    gems = buildGems(tab);
-    lastEnd = gems.length ? gems[gems.length - 1].t + gems[gems.length - 1].dur : p.duration();
-    anchors = buildAnchors(gems);
-    progress = buildProgress(gems);
     frameId = requestAnimationFrame(frame);
     $("lnBegin").focus();
     navigator.mediaDevices?.enumerateDevices().then(() => fillDevices()).catch(() => {});
@@ -1038,7 +1208,15 @@ window.Learn = (() => {
     $("lnRestart").addEventListener("click", () => { $("lnResult").hidden = true; restart(); });
     $("lnAgain").addEventListener("click", () => { $("lnResult").hidden = true; restart(); api().play(); });
     $("lnChange").addEventListener("click", () => { api().pause(); $("lnResult").hidden = true; $("lnStart").hidden = false; });
-    $("lnRate").addEventListener("change", () => api().setRate(Number($("lnRate").value)));
+    $("lnRate").addEventListener("change", () => {
+      api().setRate(Number($("lnRate").value));
+      runSpeed = Math.min(runSpeed, Number($("lnRate").value));
+    });
+    $("lnLevel").addEventListener("change", () => {
+      levelChoice = $("lnLevel").value;
+      rebuildVisible();
+      window.Library.touch();
+    });
     $("lnSource").addEventListener("change", () => api().setSourceMode($("lnSource").value));
     $("lnMute").addEventListener("change", () => { if (tab) api().setTrackMuted(tab.trackId, $("lnMute").checked); });
     $("lnLatency").addEventListener("change", writeLatency);
@@ -1099,7 +1277,14 @@ window.Learn = (() => {
 
   return {
     isOpen: () => open,
-    getState: () => ({ best, tab: lastTabKey }),
-    setState: (state) => { best = state?.best || {}; lastTabKey = state?.tab ?? null; },
+    getState: () => ({ best, tab: lastTabKey, records, history, adaptive, level: levelChoice }),
+    setState: (state) => {
+      best = state?.best || {};
+      lastTabKey = state?.tab ?? null;
+      records = state?.records || {};
+      history = state?.history || {};
+      adaptive = state?.adaptive || {};
+      levelChoice = state?.level ?? ALL_NOTES;
+    },
   };
 })();

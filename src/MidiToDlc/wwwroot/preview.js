@@ -1236,6 +1236,7 @@ window.Preview = (() => {
     pausedPos = 0;
     trackGains = new Map();
     if (!files) {
+      window.Learn.setState(null);   // los récords son de cada canción
       tracks = []; beats = []; arrangements = []; allTabs = []; currentArr = null; midiFiles = []; score = null; posKey = null;
       el("previewBlock").hidden = true;
       el("barPlayer").hidden = true;

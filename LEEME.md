@@ -58,6 +58,12 @@ Para practicar:
 - **Espérame:** la canción se detiene en cada nota hasta que la toques. Si te trabas, Espacio salta la nota. El porcentaje cuenta las notas acertadas a la primera, no se mide el tiempo y no cuenta para tu récord.
 - **Mapa de errores:** la barra de arriba se pinta en verde (90% o más), amarillo (60% o más) o rojo por partes. Al terminar, el resultado ofrece repetir lo más difícil.
 
+Para jugar:
+- **Puntos:** cada nota da 100 si es perfecta, 75 si va bien y 50 si llega temprano o tarde, por el multiplicador de tu racha: ×2 a las 10 notas, ×3 a las 25, ×4 a las 50 y ×5 a las 100.
+- **Estrellas:** una por tocar, y otra al llegar a 60%, 75%, 90% y 98%. Tocar por debajo del 100% de velocidad o con menos notas limita las estrellas: las 5 son solo con todas las notas al 100%.
+- **Récords e historial:** se guardan con la canción, por instrumento, velocidad y dificultad, y se ven al elegir el instrumento. Solo cuentan los intentos de principio a fin, sin saltar y sin Espérame.
+- **Dificultad:** los niveles 1 a 4 muestran solo parte de las notas, empezando por las más fuertes de cada compás. **Adaptable** empieza en el nivel 1 y, cada 4 compases, agrega notas si sacas 90% o más, o las quita si bajas de 50%. Los cambios se ven la próxima vez que pases por esa parte. Los niveles los genera la app, así que a veces pueden sonar raros frente a la canción.
+
 En **Ajustes** están la entrada, la **Latencia** y el **Margen** (Estricto 100 ms, Normal 150 ms, Amplio 220 ms), que dice cuánto antes o después todavía cuenta como acierto.
 
 Límites: el micrófono oye la nota pero no la cuerda, así que tocarla en otra cuerda también cuenta como acierto. La misma nota en otra octava también cuenta, y en un power chord tocar solo la nota grave puede pasar por el acorde. Los acordes exigen al menos tres cuartas partes de sus notas distintas.

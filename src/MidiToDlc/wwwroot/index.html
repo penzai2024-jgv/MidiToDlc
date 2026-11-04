@@ -211,6 +211,7 @@
   .ln-title { font: 600 18px var(--display); letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ln-numbers { display: flex; gap: 22px; flex: none; }
   .ln-numbers div { text-align: right; font-size: 12px; color: var(--ink-2); line-height: 1.1; }
+  .ln-numbers div[hidden] { display: none; }
   .ln-numbers b { display: block; font: 700 24px var(--display); color: var(--ink); font-variant-numeric: tabular-nums; }
   .ln-notes { position: absolute; left: 16px; top: 104px; display: grid; gap: 10px; width: min(250px, 40vw); pointer-events: none; }
   .ln-note span { display: block; font-size: 12px; color: var(--ink-2); }
@@ -224,6 +225,7 @@
   .ln-tune[data-state="idle"] i { display: none; }
   .ln-feedback { position: absolute; left: 50%; top: 104px; transform: translateX(-50%); font: 700 28px var(--display); opacity: 0; transition: opacity .12s; pointer-events: none; text-shadow: 0 2px 8px #000; white-space: nowrap; }
   .ln-feedback.show { opacity: 1; }
+  .ln-feedback.mile { color: #ffd23c; font-size: 36px; }
   .ln-feedback.good { color: #7cf29a; } .ln-feedback.off { color: var(--go); } .ln-feedback.bad { color: #ff8a80; }
   .ln-controls { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 16px; background: rgba(5,7,9,.82); }
   .ln-controls .btn.play { width: 40px; height: 40px; }
@@ -248,6 +250,19 @@
   .ln-actions .btn.ghost { flex: none; }
   .ln-msg { color: var(--go); font-size: 13.5px; margin-top: 10px; }
   .ln-msg:empty { display: none; }
+  .ln-level-label { margin-top: 12px; }
+  .ln-records { margin: 10px 0 14px; max-height: 150px; overflow: auto; }
+  .ln-records p { margin: 0; }
+  .ln-rec-title { font-size: 12.5px; font-weight: 600; color: var(--ink-2); margin-top: 8px !important; }
+  .ln-rec { font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .ln-stars { margin: 0 0 4px; font-size: 34px; line-height: 1.1; letter-spacing: 3px; color: #ffd23c; }
+  .ln-stars:empty, .ln-run-note:empty { display: none; }
+  .ln-run-note { margin: 8px 0 0; font-size: 13.5px; font-weight: 600; color: var(--ink); }
+  @media (max-width: 640px) {
+    .ln-numbers { gap: 10px; }
+    .ln-numbers b { font-size: 18px; }
+    .ln-numbers div { font-size: 10px; }
+  }
   .ln-big { font: 700 40px/1.1 var(--display); margin: 0 0 6px; }
   .psarc { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
   .psarc summary { cursor: pointer; font-weight: 600; font-size: 14px; }
@@ -727,6 +742,9 @@
   <div class="ln-top">
     <div class="ln-title" id="lnTitle">Aprende la canción</div>
     <div class="ln-numbers">
+      <div><b id="lnPoints">0</b>Puntos</div>
+      <div><b id="lnMult">×1</b>Multiplicador</div>
+      <div id="lnMasteryBox" hidden><b id="lnMastery">—</b>Dominio</div>
       <div><b id="lnScore">—</b>Aciertos</div>
       <div><b id="lnStreak">0</b>Racha</div>
     </div>
@@ -778,7 +796,16 @@
     <label class="f">¿Qué instrumento vas a practicar?</label>
     <div class="ln-arrs" id="lnArrs"></div>
     <p class="hint" id="lnTuning"></p>
-    <p class="hint" id="lnBest"></p>
+    <label class="f ln-level-label" for="lnLevel">Dificultad</label>
+    <select id="lnLevel">
+      <option value="5">Todas las notas</option>
+      <option value="auto">Adaptable: empieza fácil y agrega notas al dominar cada parte</option>
+      <option value="1">Nivel 1: solo las notas fuertes</option>
+      <option value="2">Nivel 2</option>
+      <option value="3">Nivel 3</option>
+      <option value="4">Nivel 4</option>
+    </select>
+    <div class="ln-records" id="lnRecords"></div>
     <label class="f" for="lnMicStart">Entrada de audio</label>
     <select id="lnMicStart"><option value="">Micrófono predeterminado</option></select>
     <p class="hint">Sirve el micrófono o el cable de tu instrumento. Usa audífonos: si la canción se oye por los parlantes, el micrófono también la capta y puede contar notas que no tocaste.</p>
@@ -792,8 +819,10 @@
 
   <div class="ln-panel" id="lnResult" hidden>
     <h2>Resultado</h2>
+    <p class="ln-stars" id="lnStars"></p>
     <p class="ln-big" id="lnSummary"></p>
     <p class="hint" id="lnDetails"></p>
+    <p class="ln-run-note" id="lnRunNote"></p>
     <div class="ln-actions">
       <button type="button" id="lnAgain" class="btn go">Otra vez</button>
       <button type="button" id="lnWeak" class="btn ghost" hidden></button>
