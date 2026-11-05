@@ -175,6 +175,7 @@ let private buildHandler (ctx: HttpContext) : Task<IResult> =
                       Album = field form "album" "Custom"
                       Year = (match Int32.TryParse(field form "year" "") with | true, y -> y | _ -> DateTime.Now.Year)
                       Charter = field form "charter" "MidiToDlc"
+                      Version = field form "version" "1.0"
                       OffsetMs = (match Double.TryParse(field form "offset" "0", Globalization.CultureInfo.InvariantCulture) with | true, v -> v | _ -> 0.0)
                       AlbumArtPath = art
                       OutputDir = outputRoot

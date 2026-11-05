@@ -15,7 +15,7 @@ Uso:
   MidiToDlc desfase <archivo.mid> <cancion.mp3>
                                  Mide cuántos ms hay que desplazar las notas para que coincidan con el audio
   MidiToDlc crear [--midi <m.mid>] --audio <cancion.mp3> --titulo "..." --artista "..."
-        [--album "..."] [--anio 2024]
+        [--album "..."] [--anio 2024] [--version 1.0]
         [--lead <id|auto>] [--rhythm <id|auto>] [--bajo <id|auto>]   pistas a incluir en el mismo paquete
         [--midi-lead <m.mid>] [--midi-rhythm <m.mid>] [--midi-bajo <m.mid>]   MIDI propio para esa pista
         [--afinacion e-standard|drop-d|eb-standard|d-standard|drop-c#|drop-c] [--afinacion-bajo ...]
@@ -108,6 +108,7 @@ let private create (opts: Map<string, string>) =
           Album = get "album" |> Option.defaultValue "Custom"
           Year = get "anio" |> Option.map int |> Option.defaultValue DateTime.Now.Year
           Charter = get "autor" |> Option.defaultValue "MidiToDlc"
+          Version = get "version" |> Option.defaultValue "1.0"
           OffsetMs =
             match get "offset" with
             | Some "auto" ->

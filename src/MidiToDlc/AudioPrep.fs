@@ -1,4 +1,4 @@
-/// Prepara el audio: lo pasa a WAV (acepta mp3, ogg, flac, wav) y le añade silencio inicial si hace falta.
+/// Prepara el audio: lo pasa a WAV (acepta mp3, ogg, flac, wav) y le añade silencio al inicio y al final.
 module MidiToDlc.AudioPrep
 
 open System
@@ -25,16 +25,13 @@ let lengthMs (path: string) =
     use _ = reader
     total.TotalMilliseconds
 
-/// Escribe el audio como WAV de 16 bits con padMs de silencio al principio.
-let toWav (source: string) (target: string) (padMs: float) =
+/// Escribe el audio como WAV de 16 bits con padMs de silencio al principio y tailMs al final.
+let toWav (source: string) (target: string) (padMs: float) (tailMs: float) =
     let reader, samples, total = openSamples source
     use _ = reader
 
     let provider =
-        if padMs > 0.0 then
-            OffsetSampleProvider(samples, DelayBy = TimeSpan.FromMilliseconds(padMs)) :> ISampleProvider
-        else
-            samples
+        OffsetSampleProvider(samples, DelayBy = TimeSpan.FromMilliseconds(padMs), LeadOut = TimeSpan.FromMilliseconds(tailMs))
 
     WaveFileWriter.CreateWaveFile16(target, provider)
-    total.TotalMilliseconds + padMs
+    total.TotalMilliseconds + padMs + tailMs

@@ -188,7 +188,7 @@ window.Library = (() => {
   }
 
   function restoreForm(saved) {
-    ["album", "year", "charter", "bpm"].forEach(id => { if (saved[id] != null) $(id).value = saved[id]; });
+    ["album", "year", "charter", "version", "bpm"].forEach(id => { if (saved[id] != null) $(id).value = saved[id]; });
     $("dd").checked = saved.dd !== false;
     ARRS.forEach(a => {
       const arr = saved.arrangements[a.key];
@@ -205,7 +205,7 @@ window.Library = (() => {
   function settings() {
     return {
       offset: Number($("offset").value) || 0,
-      album: $("album").value, year: $("year").value, charter: $("charter").value, bpm: $("bpm").value,
+      album: $("album").value, year: $("year").value, charter: $("charter").value, version: $("version").value, bpm: $("bpm").value,
       dd: $("dd").checked,
       arrangements: Object.fromEntries(ARRS.map(a => [a.key, {
         on: $("use-" + a.key).checked, part: $("part-" + a.key).value, tuning: $("tuning-" + a.key).value,

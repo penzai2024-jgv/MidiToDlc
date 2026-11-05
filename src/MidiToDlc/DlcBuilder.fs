@@ -27,6 +27,8 @@ type Request =
       Album: string
       Year: int
       Charter: string
+      /// Solo números y un punto: 1.0, 2.5
+      Version: string
       /// Milisegundos que se retrasan las notas del MIDI respecto al audio (puede ser negativo).
       OffsetMs: float
       AlbumArtPath: string option
@@ -44,10 +46,20 @@ type Result =
 
 /// Tiempo mínimo antes de la primera nota para que Rocksmith haga la cuenta regresiva.
 let [<Literal>] private MinLeadInMs = 3000.0
+/// Silencio que pide CustomsForge alrededor del audio.
+let [<Literal>] private LeadingSilenceMs = 10000.0
+let [<Literal>] private EndingSilenceMs = 2000.0
+/// Con tres compases de silencio siempre quedan dos completos, caiga donde caiga el primer pulso.
+let [<Literal>] private BarsOfSilence = 3.0
 
 let private safeName (s: string) =
     let cleaned = Regex.Replace(s, @"[^A-Za-z0-9]+", "")
     if cleaned = "" then "Cancion" else cleaned
+
+/// Nombre que pide CustomsForge: Artista - Canción - Versión (el paquete le agrega _p.psarc).
+let private packageName (req: Request) =
+    let clean (s: string) = String.Join("", s.Split(Path.GetInvalidFileNameChars())).Trim()
+    $"%s{clean req.Artist} - %s{clean req.Title} - %s{req.Version}"
 
 let private instrumentName = function
     | Lead -> "Lead"
@@ -159,6 +171,8 @@ let build (req: Request) (log: string -> unit) : Async<Result> =
         let say (m: string) = messages.Add m; log m
 
         if req.Arrangements.IsEmpty then failwith "Elige al menos una pista (guitarra o bajo)."
+        if not (Regex.IsMatch(req.Version, @"^\d+(\.\d+)?$")) then
+            failwith $"La versión \"%s{req.Version}\" no sirve: usa solo números y un punto, como 1.0."
 
         let baseName = $"%s{safeName req.Artist}_%s{safeName req.Title}"
         let workDir = Path.Combine(req.OutputDir, baseName + "_archivos")
@@ -182,17 +196,22 @@ let build (req: Request) (log: string -> unit) : Async<Result> =
                 let label = (instrumentName arr.Instrument).ToLowerInvariant() + (if sameBefore = 0 then "" else string (sameBefore + 1))
                 { Request = arr; Events = events; Label = label; IsMain = (sameBefore = 0) })
 
-        // 2. Silencio inicial si la primera nota de cualquier pista llega muy pronto
+        // 2. Silencio al inicio y al final, con los compases vacíos antes de que empiece el audio
         let firstNote =
             prepared |> List.map (fun p -> (List.head p.Events).TimeMs) |> List.min |> (+) req.OffsetMs
-        let padMs = if firstNote < MinLeadInMs then ceil (MinLeadInMs - firstNote) else 0.0
-        if padMs > 0.0 then
-            say $"La primera nota está muy al principio: se añaden %.0f{padMs} ms de silencio al audio."
+        let barMs =
+            MidiReader.beats songs[req.Arrangements.Head.MidiPath].TempoMap (AudioPrep.lengthMs req.AudioPath)
+            |> List.filter (fun b -> b.IsDownbeat)
+            |> function
+                | first :: second :: _ -> second.TimeMs - first.TimeMs
+                | _ -> 0.0
+        let padMs = ceil (List.max [ LeadingSilenceMs; BarsOfSilence * barMs; MinLeadInMs - firstNote ])
+        say $"Se añaden %.1f{padMs / 1000.0} s de silencio al inicio y %.0f{EndingSilenceMs / 1000.0} s al final del audio."
         let shiftMs = req.OffsetMs + padMs
 
         say "Convirtiendo el audio a WAV..."
         let wavPath = Path.Combine(workDir, baseName + ".wav")
-        let songLengthMs = AudioPrep.toWav req.AudioPath wavPath padMs
+        let songLengthMs = AudioPrep.toWav req.AudioPath wavPath padMs EndingSilenceMs
 
         let previewPath = Path.Combine(workDir, baseName + "_preview.wav")
         let previewStart = TimeSpan.FromMilliseconds(max 0.0 (min (songLengthMs * 0.35) (songLengthMs - 30000.0)))
@@ -264,6 +283,9 @@ let build (req: Request) (log: string -> unit) : Async<Result> =
 
             let tones = written |> List.map (fun (p, toneKey, _) -> loadTone p.Request.Instrument toneKey)
 
+            let volume, previewVolume = Volume.calculate wavPath, Volume.calculate previewPath
+            say $"Volumen calculado: canción %.1f{volume} dB, vista previa %.1f{previewVolume} dB."
+
             let project =
                 { DLCProject.Empty with
                     Author = Some req.Charter
@@ -273,8 +295,8 @@ let build (req: Request) (log: string -> unit) : Async<Result> =
                     AlbumName = SortableString.Create req.Album
                     Year = req.Year
                     AlbumArtFile = artPath
-                    AudioFile = { Path = wavPath; Volume = -7.0 }
-                    AudioPreviewFile = { Path = previewPath; Volume = -7.0 }
+                    AudioFile = { Path = wavPath; Volume = volume }
+                    AudioPreviewFile = { Path = previewPath; Volume = previewVolume }
                     AudioPreviewStartTime = Some previewStart
                     Arrangements = arrangements
                     Tones = tones }
@@ -300,7 +322,7 @@ let build (req: Request) (log: string -> unit) : Async<Result> =
                   IdResetConfig = None
                   ProgressReporter = None }
 
-            let target = Path.Combine(req.OutputDir, baseName)
+            let target = Path.Combine(req.OutputDir, packageName req)
             let! paths, _ = PackageBuilder.buildPackages (PackageBuilder.WithoutPlatformOrExtension target) config project
             let psarc = paths |> Array.tryHead
             psarc |> Option.iter (fun p -> say $"Paquete listo con %d{arrangements.Length} pista(s): %s{p}")

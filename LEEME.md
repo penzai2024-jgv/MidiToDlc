@@ -7,7 +7,7 @@ Convierte un MIDI y el audio de la canción en un `.psarc` listo para la carpeta
 2. Sube el **MIDI** (uno con todas las pistas, o varios: por ejemplo uno de guitarra y otro de bajo) y el **audio** (mp3, wav, ogg o flac).
 3. En **Pistas para Rocksmith** marca Guitarra Lead, Guitarra Rhythm y/o Bajo, y elige para cada una la pista del MIDI y la afinación. Todas van en el mismo `.psarc`, como arreglos de la misma canción.
 4. Escribe el título y el artista.
-5. Pulsa **Crear canción**. El `.psarc` queda en `Documentos\Rocksmith CDLC` y, si marcas la casilla, se copia solo a `Rocksmith2014\dlc`.
+5. Pulsa **Crear canción**. El `.psarc` queda en `Documentos\Rocksmith CDLC`, con el nombre `Artista - Canción - Versión_p.psarc`, y, si marcas la casilla, se copia solo a `Rocksmith2014\dlc`.
 
 ## Revisar antes de exportar
 Al cargar el MIDI aparece **Vista previa**:
@@ -104,7 +104,7 @@ Qué esperar: es un **borrador**. Comparado con una transcripción hecha a mano 
 1. **Lee el MIDI** (DryWetMidi) y lo separa por pista y canal. La batería solo se usa en la vista previa.
 2. **Elige cuerda y traste** para cada nota con programación dinámica: busca la digitación que menos mueve la mano por el mástil. Las notas que suenan a la vez se convierten en acordes.
 3. **Arma el XML de Rocksmith**: pulsos y compases tomados del tempo del MIDI, notas, acordes, anchors y handshapes.
-4. **Prepara el audio**: lo pasa a WAV y añade silencio al inicio si la primera nota llega antes de 3 s (Rocksmith necesita la cuenta regresiva). También crea la vista previa de 28 s.
+4. **Prepara el audio**: lo pasa a WAV y le añade 10 s de silencio al inicio y 2 s al final, como pide CustomsForge. Si dos compases vacíos no caben en esos 10 s, el silencio inicial es mayor. También crea la vista previa de 28 s y calcula el volumen de ambos.
 5. **Empaqueta con Rocksmith2014.NET** (el motor de DLC Builder): genera frases, secciones y niveles de dificultad (DD), y luego el SNG, el manifiesto, la portada DDS, el audio con Wwise y el `.psarc`.
 
 ## Consejos
