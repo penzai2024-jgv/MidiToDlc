@@ -57,6 +57,23 @@ window.Library = (() => {
     return remove;
   }
 
+  /* El archivo sale de lo guardado: los últimos cambios de la canción abierta se guardan antes */
+  function infoButton(song) {
+    const info = document.createElement("button");
+    info.type = "button"; info.className = "btn mini"; info.textContent = "Datos CF";
+    info.title = "Crear el archivo de texto para CustomsForge";
+    info.setAttribute("aria-label", `Crear datos para CustomsForge de ${songName(song)}`);
+    info.addEventListener("click", async () => {
+      if (song.id === current?.id) await save();
+      const link = document.createElement("a");
+      link.href = `/api/songs/${song.id}/customsforge`;
+      link.download = "";
+      link.click();
+      setStatus(`El archivo de «${songName(song)}» se descargó y también quedó en Documentos\\Rocksmith CDLC.`);
+    });
+    return info;
+  }
+
   function render() {
     $("library").hidden = false;
     const box = $("libList");
@@ -76,7 +93,7 @@ window.Library = (() => {
       open.disabled = song.id === current?.id;
       open.setAttribute("aria-label", `Abrir ${songName(song)}`);
       open.addEventListener("click", () => openSong(song));
-      row.append(info, open, deleteButton(song));
+      row.append(info, open, infoButton(song), deleteButton(song));
       return row;
     }));
   }
@@ -134,6 +151,7 @@ window.Library = (() => {
   function assetPicked(kind) {
     if (filling) return;
     owners[kind] = null;
+    if (kind === "art") $("artUrl").value = "";
     if (!$(kind).files.length || !current) return;
     if (!current[ASSETS[kind].field]) { storeAsset(kind); return; }
     const keep = document.createElement("button");
@@ -143,6 +161,66 @@ window.Library = (() => {
     text.textContent = `${ASSETS[kind].label} aún no reemplaza al de «${songName(current)}». Si es de otra canción, carga su MIDI.`;
     $("libStatus").replaceChildren(text, keep);
     $("libStatus").className = "lib-status";
+  }
+
+  /* ---------- Buscar carátula y datos ---------- */
+  async function lookup() {
+    const term = `${$("artist").value} ${$("title").value}`.trim();
+    if (!term) { setStatus("Escribe el título o el artista para buscar.", "warn"); return; }
+    $("lookup").disabled = true;
+    setStatus("Buscando…");
+    try {
+      const { results, error } = await (await fetch(`/api/lookup?term=${encodeURIComponent(term)}`)).json();
+      $("lookupList").replaceChildren(...results.map(lookupRow));
+      if (error) setStatus(error, "warn");
+      else if (!results.length) setStatus("No la encontré. Prueba solo con el título o corrige el artista.", "warn");
+      else setStatus("Elige la versión correcta de la canción.");
+    } catch {
+      setStatus("No se pudo buscar. ¿Se cerró MidiToDlc?", "warn");
+    } finally {
+      $("lookup").disabled = false;
+    }
+  }
+
+  function lookupRow(result) {
+    const row = document.createElement("div");
+    row.className = "lookup-row";
+    const art = document.createElement("img");
+    art.src = result.artUrl; art.alt = ""; art.width = 48; art.height = 48;
+    const info = document.createElement("div");
+    info.className = "lib-info";
+    const name = document.createElement("div");
+    name.className = "lib-name"; name.textContent = `${result.artist} - ${result.title}`; name.title = name.textContent;
+    const sub = document.createElement("div");
+    sub.className = "lib-sub"; sub.textContent = [result.album, result.year].filter(Boolean).join(" · ");
+    info.append(name, sub);
+    const use = document.createElement("button");
+    use.type = "button"; use.className = "btn mini"; use.textContent = "Usar";
+    use.setAttribute("aria-label", `Usar ${name.textContent}`);
+    use.addEventListener("click", () => useLookup(result, use));
+    row.append(art, info, use);
+    return row;
+  }
+
+  async function useLookup(result, button) {
+    button.disabled = true;
+    $("title").value = result.title; $("artist").value = result.artist;
+    $("album").value = result.album;
+    // iTunes suele dar el año de la reedición: el que ya escribiste se respeta
+    if (!$("year").value || Number($("year").value) === new Date().getFullYear()) $("year").value = result.year;
+    try {
+      const res = await fetch(`/api/lookup/art?url=${encodeURIComponent(result.artUrl)}`);
+      if (!res.ok) throw new Error();
+      fillInput("art", [new File([await res.arrayBuffer()], "portada.jpg", { type: "image/jpeg" })]);
+      owners.art = null;
+      $("artUrl").value = result.artUrl;
+      if (current) await storeAsset("art");
+      setStatus("Datos y carátula listos. Revisa el álbum y el año: pueden ser los de una reedición.");
+    } catch {
+      setStatus("Los datos quedaron, pero no pude traer la carátula.", "warn");
+    }
+    $("lookupList").replaceChildren();
+    touch();
   }
 
   /* ---------- Cargar y guardar ---------- */
@@ -182,13 +260,14 @@ window.Library = (() => {
   function resetForm(keepTitle) {
     if (!keepTitle) { $("title").value = ""; $("artist").value = ""; }
     $("album").value = "Custom"; $("year").value = new Date().getFullYear(); $("bpm").value = ""; $("dd").checked = true;
+    $("version").value = "1.0"; $("artUrl").value = ""; $("lookupList").replaceChildren();
     ARRS.forEach(a => { $("tuning-" + a.key).selectedIndex = 0; });
     $("offset").value = 0;
     $("offset").dispatchEvent(new Event("input"));
   }
 
   function restoreForm(saved) {
-    ["album", "year", "charter", "version", "bpm"].forEach(id => { if (saved[id] != null) $(id).value = saved[id]; });
+    ["album", "year", "charter", "version", "artUrl", "bpm"].forEach(id => { if (saved[id] != null) $(id).value = saved[id]; });
     $("dd").checked = saved.dd !== false;
     ARRS.forEach(a => {
       const arr = saved.arrangements[a.key];
@@ -205,7 +284,7 @@ window.Library = (() => {
   function settings() {
     return {
       offset: Number($("offset").value) || 0,
-      album: $("album").value, year: $("year").value, charter: $("charter").value, version: $("version").value, bpm: $("bpm").value,
+      album: $("album").value, year: $("year").value, charter: $("charter").value, version: $("version").value, artUrl: $("artUrl").value, bpm: $("bpm").value,
       dd: $("dd").checked,
       arrangements: Object.fromEntries(ARRS.map(a => [a.key, {
         on: $("use-" + a.key).checked, part: $("part-" + a.key).value, tuning: $("tuning-" + a.key).value,
@@ -227,7 +306,7 @@ window.Library = (() => {
       if (changed) render();
     }
     // keepalive: tiene que llegar aunque se esté cerrando la página
-    fetch(`/api/songs/${song.id}/settings`, {
+    return fetch(`/api/songs/${song.id}/settings`, {
       method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title: song.title, artist: song.artist, settings: settings() }),
     }).catch(() => setStatus("No se pudieron guardar los últimos ajustes. ¿Se cerró MidiToDlc?", "warn"));
@@ -330,6 +409,7 @@ window.Library = (() => {
 
   function init() {
     Object.keys(ASSETS).forEach(kind => $(kind).addEventListener("change", () => assetPicked(kind)));
+    $("lookup").addEventListener("click", lookup);
     // Casi todo se cambia con un clic o en un campo; las notas siguientes solo se guardan si ya hay una canción
     ["input", "change", "click"].forEach(ev => $("form").addEventListener(ev, touch));
     $("offset").addEventListener("input", touch);

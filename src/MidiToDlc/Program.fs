@@ -119,6 +119,7 @@ let private create (opts: Map<string, string>) =
             | Some s -> Double.Parse(s, Globalization.CultureInfo.InvariantCulture)
             | None -> 0.0
           AlbumArtPath = get "portada"
+          AlbumArtUrl = ""
           OutputDir = outputDir
           WwiseConsolePath = get "wwise"
           GenerateDD = not (opts.ContainsKey "sin-dd")

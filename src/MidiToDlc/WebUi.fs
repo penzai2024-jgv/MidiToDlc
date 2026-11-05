@@ -178,6 +178,7 @@ let private buildHandler (ctx: HttpContext) : Task<IResult> =
                       Version = field form "version" "1.0"
                       OffsetMs = (match Double.TryParse(field form "offset" "0", Globalization.CultureInfo.InvariantCulture) with | true, v -> v | _ -> 0.0)
                       AlbumArtPath = art
+                      AlbumArtUrl = field form "artUrl" ""
                       OutputDir = outputRoot
                       WwiseConsolePath = None
                       GenerateDD = field form "dd" "true" = "true"
@@ -347,6 +348,87 @@ let private songAsset (ctx: HttpContext) : IResult =
     let kind = string ctx.Request.RouteValues["kind"]
     songFile (routeSong ctx |> Option.filter (fun _ -> validAsset kind) |> Option.bind (fun song -> Library.assetPath song kind))
 
+/// Crea el archivo de texto para CustomsForge con lo guardado de la canción.
+let private songCustomsForge (ctx: HttpContext) : IResult =
+    match routeSong ctx with
+    | None -> Results.NotFound()
+    | Some song ->
+        use settings = Text.Json.JsonDocument.Parse(song.Settings)
+        let saved (name: string) =
+            match settings.RootElement.TryGetProperty name with
+            | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString().Trim()
+            | _ -> ""
+        let orDefault (fallback: string) (value: string) = if value = "" then fallback else value
+        let arrangements =
+            match settings.RootElement.TryGetProperty "arrangements" with
+            | true, list when list.ValueKind = Text.Json.JsonValueKind.Object ->
+                [ for prop in list.EnumerateObject() do
+                      let isOn = match prop.Value.TryGetProperty "on" with | true, v -> v.ValueKind = Text.Json.JsonValueKind.True | _ -> false
+                      let tuning = match prop.Value.TryGetProperty "tuning" with | true, v -> v.GetString() | _ -> "e-standard"
+                      if isOn then
+                          match Tuning.tryFindPreset tuning with
+                          | Some t -> Tuning.parseInstrument prop.Name, t
+                          | None -> () ]
+            | _ -> []
+        let duration =
+            Library.assetPath song "audio"
+            |> Option.bind (fun p -> try Some(AudioPrep.lengthMs p) with _ -> None)
+        Directory.CreateDirectory(outputRoot) |> ignore
+        let path =
+            CustomsForgeInfo.write
+                outputRoot
+                { Artist = song.Artist
+                  Title = (if song.Title = "" then Path.GetFileNameWithoutExtension song.MidiNames[0] else song.Title)
+                  Album = saved "album"
+                  AlbumArtUrl = saved "artUrl"
+                  Year = saved "year"
+                  Version = saved "version" |> orDefault "1.0"
+                  DurationMs = duration
+                  Arrangements = arrangements }
+        Results.File(path, "text/plain; charset=utf-8", Path.GetFileName path)
+
+// Búsqueda de datos y portada en iTunes: es gratis y no pide clave
+let private lookupClient =
+    let client = new Net.Http.HttpClient(Timeout = TimeSpan.FromSeconds 15.0)
+    client.DefaultRequestHeaders.UserAgent.ParseAdd "MidiToDlc/1.1"
+    client
+
+let private lookupSong (ctx: HttpContext) : Task<IResult> =
+    task {
+        let term = Uri.EscapeDataString(string ctx.Request.Query["term"])
+        try
+            let! body = lookupClient.GetStringAsync $"https://itunes.apple.com/search?term=%s{term}&entity=song&limit=8"
+            use doc = Text.Json.JsonDocument.Parse body
+            let results =
+                [ for item in doc.RootElement.GetProperty("results").EnumerateArray() do
+                      let text (name: string) =
+                          match item.TryGetProperty name with
+                          | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString()
+                          | _ -> ""
+                      {| title = text "trackName"
+                         artist = text "artistName"
+                         album = text "collectionName"
+                         year = (text "releaseDate" |> fun d -> if d.Length >= 4 then d.Substring(0, 4) else "")
+                         artUrl = (text "artworkUrl100").Replace("100x100bb", "600x600bb") |} ]
+            return Results.Ok {| results = results; error = "" |}
+        with _ ->
+            return Results.Ok {| results = []; error = "No pude conectarme a iTunes. Revisa tu internet." |}
+    }
+
+/// El navegador no puede leer la imagen directamente. Solo se aceptan direcciones de portadas de iTunes.
+let private lookupArt (ctx: HttpContext) : Task<IResult> =
+    task {
+        match Uri.TryCreate(string ctx.Request.Query["url"], UriKind.Absolute) with
+        | true, url when url.Scheme = "https" && url.Host.EndsWith ".mzstatic.com" ->
+            try
+                let! bytes = lookupClient.GetByteArrayAsync url
+                return Results.Bytes(bytes, "image/jpeg")
+            with _ ->
+                return Results.StatusCode 502
+        | _ ->
+            return Results.BadRequest()
+    }
+
 let private deleteSong (ctx: HttpContext) : IResult =
     match routeSong ctx with
     | Some song ->
@@ -425,6 +507,9 @@ let run (port: int) (openBrowser: bool) =
     app.MapPost("/api/songs/{id}/files/{kind}", Func<HttpContext, Task<IResult>>(saveSongAsset)) |> ignore
     app.MapGet("/api/songs/{id}/files/{kind}", Func<HttpContext, IResult>(songAsset)) |> ignore
     app.MapGet("/api/songs/{id}/midi/{index}", Func<HttpContext, IResult>(songMidi)) |> ignore
+    app.MapGet("/api/songs/{id}/customsforge", Func<HttpContext, IResult>(songCustomsForge)) |> ignore
+    app.MapGet("/api/lookup", Func<HttpContext, Task<IResult>>(lookupSong)) |> ignore
+    app.MapGet("/api/lookup/art", Func<HttpContext, Task<IResult>>(lookupArt)) |> ignore
     app.MapDelete("/api/songs/{id}", Func<HttpContext, IResult>(deleteSong)) |> ignore
     app.MapGet("/api/psarc", Func<HttpContext, IResult>(psarcSearch)) |> ignore
     app.MapPost("/api/psarc/open", Func<HttpContext, Task<IResult>>(psarcOpen)) |> ignore

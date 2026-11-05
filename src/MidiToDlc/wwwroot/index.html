@@ -197,8 +197,12 @@
   .lib-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .lib-list { display: grid; gap: 6px; max-height: 300px; overflow: auto; margin-top: 12px; }
   .lib-list:empty { display: none; }
-  .lib-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px 10px; background: var(--ground); border: 1px solid var(--line); border-radius: 3px; }
+  .lib-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px; padding: 8px 10px; background: var(--ground); border: 1px solid var(--line); border-radius: 3px; }
   .lib-row.open { border-left: 3px solid var(--go); }
+  .lookup { grid-column: 1 / -1; margin-top: 10px; }
+  .lookup-list:not(:empty) { display: grid; gap: 6px; margin-top: 8px; }
+  .lookup-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 10px; background: var(--ground); border: 1px solid var(--line); border-radius: 3px; }
+  .lookup-row img { display: block; border-radius: 2px; }
   .lib-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lib-sub { font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
   .btn.go.learn-open { height: 40px; padding: 0 18px; font-size: 15px; flex: none; }
@@ -481,6 +485,7 @@
       <div class="lib-list" id="psarcList"></div>
     </details>
     <div class="lib-status" id="libStatus" role="status"></div>
+    <p class="hint">Para llenar el formulario de CustomsForge: <a href="/customsforge.user.js" target="_blank">instala el script de Tampermonkey</a> y carga el archivo de <b>Datos CF</b>.</p>
   </section>
 
   <form id="form" novalidate>
@@ -503,6 +508,11 @@
             <span class="t">Portada <span style="text-transform:none; font-weight:400; color:var(--ink-3)">(opcional)</span></span>
             <span class="d" id="artName">Si no pones una, se crea una con el título</span>
           </label>
+        </div>
+        <div class="lookup">
+          <input type="hidden" id="artUrl" name="artUrl">
+          <button type="button" id="lookup" class="btn mini">Buscar carátula y datos</button>
+          <div class="lookup-list" id="lookupList"></div>
         </div>
       </div>
     </section>

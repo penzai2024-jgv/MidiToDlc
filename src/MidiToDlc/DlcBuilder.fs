@@ -32,6 +32,8 @@ type Request =
       /// Milisegundos que se retrasan las notas del MIDI respecto al audio (puede ser negativo).
       OffsetMs: float
       AlbumArtPath: string option
+      /// Dirección de la portada en internet, si salió de la búsqueda. Solo va en los datos para CustomsForge.
+      AlbumArtUrl: string
       OutputDir: string
       WwiseConsolePath: string option
       GenerateDD: bool
@@ -55,11 +57,6 @@ let [<Literal>] private BarsOfSilence = 3.0
 let private safeName (s: string) =
     let cleaned = Regex.Replace(s, @"[^A-Za-z0-9]+", "")
     if cleaned = "" then "Cancion" else cleaned
-
-/// Nombre que pide CustomsForge: Artista - Canción - Versión (el paquete le agrega _p.psarc).
-let private packageName (req: Request) =
-    let clean (s: string) = String.Join("", s.Split(Path.GetInvalidFileNameChars())).Trim()
-    $"%s{clean req.Artist} - %s{clean req.Title} - %s{req.Version}"
 
 let private instrumentName = function
     | Lead -> "Lead"
@@ -297,6 +294,7 @@ let build (req: Request) (log: string -> unit) : Async<Result> =
                     AlbumArtFile = artPath
                     AudioFile = { Path = wavPath; Volume = volume }
                     AudioPreviewFile = { Path = previewPath; Volume = previewVolume }
+                    AudioFileLength = Some(TimeSpan.FromMilliseconds songLengthMs)
                     AudioPreviewStartTime = Some previewStart
                     Arrangements = arrangements
                     Tones = tones }
@@ -322,10 +320,29 @@ let build (req: Request) (log: string -> unit) : Async<Result> =
                   IdResetConfig = None
                   ProgressReporter = None }
 
-            let target = Path.Combine(req.OutputDir, packageName req)
+            // Nombre que pide CustomsForge; el paquete le agrega _p.psarc
+            let target = Path.Combine(req.OutputDir, CustomsForgeInfo.fileBaseName req.Artist req.Title req.Version)
             let! paths, _ = PackageBuilder.buildPackages (PackageBuilder.WithoutPlatformOrExtension target) config project
             let psarc = paths |> Array.tryHead
             psarc |> Option.iter (fun p -> say $"Paquete listo con %d{arrangements.Length} pista(s): %s{p}")
+
+            // Proyecto para abrir en DLC Builder; CustomsForge lo pide a los creadores nuevos
+            let projectPath = target + ".rs2dlc"
+            do! DLCProject.save projectPath project |> Async.AwaitTask
+            say $"Proyecto de DLC Builder: %s{projectPath}"
+
+            let infoPath =
+                CustomsForgeInfo.write
+                    req.OutputDir
+                    { Artist = req.Artist
+                      Title = req.Title
+                      Album = req.Album
+                      AlbumArtUrl = req.AlbumArtUrl
+                      Year = string req.Year
+                      Version = req.Version
+                      DurationMs = Some(AudioPrep.lengthMs req.AudioPath)
+                      Arrangements = req.Arrangements |> List.map (fun a -> a.Instrument, a.Tuning) }
+            say $"Datos para CustomsForge: %s{infoPath}"
 
             let copiedTo =
                 match psarc, req.CopyToRocksmith with

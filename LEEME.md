@@ -73,6 +73,18 @@ Cada MIDI que cargas queda guardado solo, con su audio y su portada. Arriba de l
 - Se guarda en `Documentos\Rocksmith CDLC\Biblioteca`: una base de datos SQLite (`biblioteca.db`) y una carpeta con una copia de los archivos de cada canción. Ocupa lo mismo que esos archivos.
 - **Eliminar** borra la canción y esas copias. No toca tus archivos originales ni los `.psarc`.
 
+## Buscar carátula y datos
+Escribe título y artista, y pulsa **Buscar carátula y datos**. Busca en iTunes, sin cuenta ni clave, y envía solo ese texto. Al pulsar **Usar** se llenan título, artista, álbum y año, y se pone la carátula. Revisa el año, porque a veces es el de una reedición.
+
+## Subir a CustomsForge
+Al crear una canción también se guarda `Artista - Canción - Versión.rs2dlc` junto al `.psarc`. Es el proyecto para abrir en DLC Builder, y usa los archivos de la carpeta `_archivos`: no la borres ni la muevas. CustomsForge pide importarlo a los creadores nuevos.
+
+Al crear una canción, o con **Datos CF** en **Mis canciones**, se crea `Artista - Canción - Versión.txt` en `Documentos\Rocksmith CDLC`, con artista, título, álbum, año, versión, duración y afinaciones. Ábrelo y completa lo vacío: portada, enlaces y descarga.
+
+1. Con Tampermonkey en Chrome, abre el enlace **instala el script de Tampermonkey** de **Mis canciones**, con la app abierta.
+2. En `https://ignition4.customsforge.com/cdlc/create` aparece un panel abajo a la derecha. Elige el archivo o pega su texto, y pulsa **Rellenar formulario**.
+3. Revisa los datos, elige género y etiquetas, acepta las normas y publica. El script nunca acepta las normas ni publica.
+
 ## Abrir canciones de Rocksmith (.psarc)
 En **Mis canciones**, despliega **Buscar en mis canciones de Rocksmith (.psarc)**. Lee la carpeta `C:\Rocksmith 2014 Edition - Remastered` (puedes escribir otra) y busca por artista, canción, álbum o nombre de archivo. Pulsa **Abrir** y la canción pasa a tu biblioteca con sus notas, su audio en ogg, su afinación y sus arreglos marcados, sin desfase.
 - El paquete original no se modifica. Cada canción abierta ocupa en la biblioteca lo que su audio (unos 4 a 8 MB).
