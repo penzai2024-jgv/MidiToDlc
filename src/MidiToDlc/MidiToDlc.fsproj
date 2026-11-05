@@ -17,6 +17,7 @@
     <Compile Include="ArrangementWriter.fs" />
     <Compile Include="AudioPrep.fs" />
     <Compile Include="CustomsForgeInfo.fs" />
+    <Compile Include="DriveUpload.fs" />
     <Compile Include="DlcBuilder.fs" />
     <Compile Include="AudioToMidi.fs" />
     <Compile Include="Library.fs" />

@@ -349,9 +349,10 @@ let private songAsset (ctx: HttpContext) : IResult =
     songFile (routeSong ctx |> Option.filter (fun _ -> validAsset kind) |> Option.bind (fun song -> Library.assetPath song kind))
 
 /// Crea el archivo de texto para CustomsForge con lo guardado de la canción.
-let private songCustomsForge (ctx: HttpContext) : IResult =
+let private songCustomsForge (ctx: HttpContext) : Task<IResult> =
+  task {
     match routeSong ctx with
-    | None -> Results.NotFound()
+    | None -> return Results.NotFound()
     | Some song ->
         use settings = Text.Json.JsonDocument.Parse(song.Settings)
         let saved (name: string) =
@@ -374,9 +375,8 @@ let private songCustomsForge (ctx: HttpContext) : IResult =
             Library.assetPath song "audio"
             |> Option.bind (fun p -> try Some(AudioPrep.lengthMs p) with _ -> None)
         Directory.CreateDirectory(outputRoot) |> ignore
-        let path =
-            CustomsForgeInfo.write
-                outputRoot
+        let! info =
+            CustomsForgeInfo.enrich
                 { Artist = song.Artist
                   Title = (if song.Title = "" then Path.GetFileNameWithoutExtension song.MidiNames[0] else song.Title)
                   Album = saved "album"
@@ -384,8 +384,37 @@ let private songCustomsForge (ctx: HttpContext) : IResult =
                   Year = saved "year"
                   Version = saved "version" |> orDefault "1.0"
                   DurationMs = duration
-                  Arrangements = arrangements }
-        Results.File(path, "text/plain; charset=utf-8", Path.GetFileName path)
+                  Arrangements = arrangements
+                  Subgenres = []
+                  Tags = [] }
+            |> Async.StartAsTask
+        let path = CustomsForgeInfo.write outputRoot info
+        return Results.File(path, "text/plain; charset=utf-8", Path.GetFileName path)
+  }
+
+/// Sube a Drive el paquete ya creado y guarda el enlace para el archivo de datos.
+let private songDrive (ctx: HttpContext) : Task<IResult> =
+    task {
+        match routeSong ctx with
+        | None -> return Results.NotFound()
+        | Some song ->
+            use settings = Text.Json.JsonDocument.Parse(song.Settings)
+            let version =
+                match settings.RootElement.TryGetProperty "version" with
+                | true, v when v.ValueKind = Text.Json.JsonValueKind.String && v.GetString().Trim() <> "" -> v.GetString().Trim()
+                | _ -> "1.0"
+            let title = if song.Title = "" then Path.GetFileNameWithoutExtension song.MidiNames[0] else song.Title
+            let package = Path.Combine(outputRoot, CustomsForgeInfo.fileBaseName song.Artist title version + "_p.psarc")
+            if not (File.Exists package) then
+                return Results.BadRequest {| error = $"Primero crea el paquete: no encontré {Path.GetFileName package}." |}
+            else
+                match! DriveUpload.upload package with
+                | Ok link ->
+                    CustomsForgeInfo.saveDownloadLink outputRoot song.Artist title version link
+                    return Results.Ok {| link = link |}
+                | Error problem ->
+                    return Results.BadRequest {| error = problem |}
+    }
 
 // Búsqueda de datos y portada en iTunes: es gratis y no pide clave
 let private lookupClient =
@@ -507,7 +536,8 @@ let run (port: int) (openBrowser: bool) =
     app.MapPost("/api/songs/{id}/files/{kind}", Func<HttpContext, Task<IResult>>(saveSongAsset)) |> ignore
     app.MapGet("/api/songs/{id}/files/{kind}", Func<HttpContext, IResult>(songAsset)) |> ignore
     app.MapGet("/api/songs/{id}/midi/{index}", Func<HttpContext, IResult>(songMidi)) |> ignore
-    app.MapGet("/api/songs/{id}/customsforge", Func<HttpContext, IResult>(songCustomsForge)) |> ignore
+    app.MapGet("/api/songs/{id}/customsforge", Func<HttpContext, Task<IResult>>(songCustomsForge)) |> ignore
+    app.MapPost("/api/songs/{id}/drive", Func<HttpContext, Task<IResult>>(songDrive)) |> ignore
     app.MapGet("/api/lookup", Func<HttpContext, Task<IResult>>(lookupSong)) |> ignore
     app.MapGet("/api/lookup/art", Func<HttpContext, Task<IResult>>(lookupArt)) |> ignore
     app.MapDelete("/api/songs/{id}", Func<HttpContext, IResult>(deleteSong)) |> ignore

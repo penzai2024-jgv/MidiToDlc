@@ -197,7 +197,8 @@
   .lib-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .lib-list { display: grid; gap: 6px; max-height: 300px; overflow: auto; margin-top: 12px; }
   .lib-list:empty { display: none; }
-  .lib-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px; padding: 8px 10px; background: var(--ground); border: 1px solid var(--line); border-radius: 3px; }
+  .lib-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 8px; padding: 8px 10px; background: var(--ground); border: 1px solid var(--line); border-radius: 3px; }
+  @media (max-width: 640px) { .lib-row { grid-template-columns: repeat(4, auto); } .lib-info { grid-column: 1 / -1; } }
   .lib-row.open { border-left: 3px solid var(--go); }
   .lookup { grid-column: 1 / -1; margin-top: 10px; }
   .lookup-list:not(:empty) { display: grid; gap: 6px; margin-top: 8px; }

@@ -331,9 +331,8 @@ let build (req: Request) (log: string -> unit) : Async<Result> =
             do! DLCProject.save projectPath project |> Async.AwaitTask
             say $"Proyecto de DLC Builder: %s{projectPath}"
 
-            let infoPath =
-                CustomsForgeInfo.write
-                    req.OutputDir
+            let! info =
+                CustomsForgeInfo.enrich
                     { Artist = req.Artist
                       Title = req.Title
                       Album = req.Album
@@ -341,7 +340,10 @@ let build (req: Request) (log: string -> unit) : Async<Result> =
                       Year = string req.Year
                       Version = req.Version
                       DurationMs = Some(AudioPrep.lengthMs req.AudioPath)
-                      Arrangements = req.Arrangements |> List.map (fun a -> a.Instrument, a.Tuning) }
+                      Arrangements = req.Arrangements |> List.map (fun a -> a.Instrument, a.Tuning)
+                      Subgenres = []
+                      Tags = [] }
+            let infoPath = CustomsForgeInfo.write req.OutputDir info
             say $"Datos para CustomsForge: %s{infoPath}"
 
             let copiedTo =

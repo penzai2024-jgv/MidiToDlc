@@ -57,6 +57,40 @@ window.Library = (() => {
     return remove;
   }
 
+  function downloadInfo(song) {
+    const link = document.createElement("a");
+    link.href = `/api/songs/${song.id}/customsforge`;
+    link.download = "";
+    link.click();
+  }
+
+  /* Solo con este botón el paquete queda en Drive, abierto a quien tenga el enlace */
+  function driveButton(song) {
+    const drive = document.createElement("button");
+    drive.type = "button"; drive.className = "btn mini"; drive.textContent = "Subir a Drive";
+    drive.title = "Subir el .psarc a Google Drive con un enlace abierto a quien lo tenga";
+    drive.setAttribute("aria-label", `Subir a Google Drive ${songName(song)}`);
+    drive.addEventListener("click", async () => {
+      drive.disabled = true;
+      drive.textContent = "Subiendo…";
+      setStatus(`Subiendo «${songName(song)}» a Google Drive. La primera vez se abre el navegador para iniciar sesión.`);
+      try {
+        if (song.id === current?.id) await save();
+        const res = await fetch(`/api/songs/${song.id}/drive`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) { setStatus(data.error, "warn"); return; }
+        downloadInfo(song);
+        setStatus(`Subida. El enlace ya está en el archivo de datos que se descargó: ${data.link}`);
+      } catch {
+        setStatus("No se pudo subir a Drive. ¿Se cerró MidiToDlc?", "warn");
+      } finally {
+        drive.disabled = false;
+        drive.textContent = "Subir a Drive";
+      }
+    });
+    return drive;
+  }
+
   /* El archivo sale de lo guardado: los últimos cambios de la canción abierta se guardan antes */
   function infoButton(song) {
     const info = document.createElement("button");
@@ -65,10 +99,7 @@ window.Library = (() => {
     info.setAttribute("aria-label", `Crear datos para CustomsForge de ${songName(song)}`);
     info.addEventListener("click", async () => {
       if (song.id === current?.id) await save();
-      const link = document.createElement("a");
-      link.href = `/api/songs/${song.id}/customsforge`;
-      link.download = "";
-      link.click();
+      downloadInfo(song);
       setStatus(`El archivo de «${songName(song)}» se descargó y también quedó en Documentos\\Rocksmith CDLC.`);
     });
     return info;
@@ -93,7 +124,7 @@ window.Library = (() => {
       open.disabled = song.id === current?.id;
       open.setAttribute("aria-label", `Abrir ${songName(song)}`);
       open.addEventListener("click", () => openSong(song));
-      row.append(info, open, infoButton(song), deleteButton(song));
+      row.append(info, open, driveButton(song), infoButton(song), deleteButton(song));
       return row;
     }));
   }

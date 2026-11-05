@@ -79,11 +79,14 @@ Escribe título y artista, y pulsa **Buscar carátula y datos**. Busca en iTunes
 ## Subir a CustomsForge
 Al crear una canción también se guarda `Artista - Canción - Versión.rs2dlc` junto al `.psarc`. Es el proyecto para abrir en DLC Builder, y usa los archivos de la carpeta `_archivos`: no la borres ni la muevas. CustomsForge pide importarlo a los creadores nuevos.
 
-Al crear una canción, o con **Datos CF** en **Mis canciones**, se crea `Artista - Canción - Versión.txt` en `Documentos\Rocksmith CDLC`, con artista, título, álbum, año, versión, duración y afinaciones. Ábrelo y completa lo vacío: portada, enlaces y descarga.
+Al crear una canción, o con **Datos CF** en **Mis canciones**, se crea `Artista - Canción - Versión.txt` en `Documentos\Rocksmith CDLC`, con artista, título, álbum, año, versión, duración y afinaciones. Si falta el álbum, el año o la portada, los busca en iTunes, y saca de MusicBrainz los estilos y el país del artista para proponer subgéneros y la etiqueta `Non-English`. A ambos solo les envía el artista y la canción. Ábrelo y completa lo vacío: enlaces, descarga y, en `Instruments:`, requisitos como `Whammy Bar; Capo on Lead` separados por `;`.
+
+**Subir a Drive**, en **Mis canciones**, sube el `.psarc` a la carpeta `MidiToDlc` de tu Google Drive, lo deja abierto a cualquiera que tenga el enlace y pone ese enlace en `Windows download:` del archivo de datos. Necesita [rclone](https://rclone.org), que se instala con `winget install Rclone.Rclone`. La primera vez se abre el navegador para iniciar sesión. Si vuelves a crear el paquete, pulsa de nuevo el botón: el archivo se reemplaza y el enlace sigue igual.
 
 1. Con Tampermonkey en Chrome, abre el enlace **instala el script de Tampermonkey** de **Mis canciones**, con la app abierta.
 2. En `https://ignition4.customsforge.com/cdlc/create` aparece un panel abajo a la derecha. Elige el archivo o pega su texto, y pulsa **Rellenar formulario**.
-3. Revisa los datos, elige género y etiquetas, acepta las normas y publica. El script nunca acepta las normas ni publica.
+3. El panel trae enlaces para buscar el video en YouTube y la canción en Spotify: pégalos en el formulario.
+4. Revisa los datos, acepta las normas y publica. El script nunca acepta las normas ni publica.
 
 ## Abrir canciones de Rocksmith (.psarc)
 En **Mis canciones**, despliega **Buscar en mis canciones de Rocksmith (.psarc)**. Lee la carpeta `C:\Rocksmith 2014 Edition - Remastered` (puedes escribir otra) y busca por artista, canción, álbum o nombre de archivo. Pulsa **Abrir** y la canción pasa a tu biblioteca con sus notas, su audio en ogg, su afinación y sus arreglos marcados, sin desfase.
