@@ -22,7 +22,8 @@ type Entry =
       Year: int
       Arrangements: string[]
       Seconds: float
-      HasAudio: bool }
+      HasAudio: bool
+      HasLyrics: bool }
 
 type IndexedFile =
     { File: string
@@ -38,7 +39,8 @@ type ScanState =
       Error: string }
 
 let private rocksmithFolder = @"C:\Rocksmith 2014 Edition - Remastered"
-let private indexPath = Path.Combine(Library.root, "psarc-indice.json")
+// Con otro nombre cuando cambia lo que se guarda de cada canción, para que se vuelva a leer
+let private indexPath = Path.Combine(Library.root, "psarc-indice-3.json")
 let private scanThreads = 4
 let private ticksPerBeat = 960s
 let private minNoteSeconds = 0.15f
@@ -52,6 +54,9 @@ let private isManifest (name: string) =
 
 let private isInstrumental (arrangement: string) =
     not (arrangement.Contains("vocals", StringComparison.OrdinalIgnoreCase) || arrangement.Contains("showlights", StringComparison.OrdinalIgnoreCase))
+
+/// La letra; la japonesa (JVocals) no se usa
+let private isVocals (arrangement: string) = arrangement.Equals("Vocals", StringComparison.OrdinalIgnoreCase)
 
 let private platformOf (path: string) =
     if Path.GetFileNameWithoutExtension(path).EndsWith("_m", StringComparison.OrdinalIgnoreCase) then Mac else PC
@@ -94,12 +99,16 @@ let private readAttrs (psarc: PSARC) (manifest: string) =
       Main = number "Representative" = 1.0
       Manifest = manifest }
 
-let private readInstrumental (psarc: PSARC) =
+let private readAll (psarc: PSARC) =
     psarc.Manifest
     |> List.filter isManifest
     |> List.choose (fun name -> try Some(readAttrs psarc name) with _ -> None)
     // Los ejercicios de etudes.psarc tienen como título una clave sin traducir: $[33267]
-    |> List.filter (fun a -> a.Key <> "" && a.Title <> "" && not (a.Title.StartsWith "$[") && isInstrumental a.Arrangement)
+    // El arreglo de voz no trae el nombre de la canción
+    |> List.filter (fun a -> a.Key <> "" && not (a.Title.StartsWith "$["))
+
+let private readInstrumental (psarc: PSARC) =
+    readAll psarc |> List.filter (fun a -> a.Title <> "" && isInstrumental a.Arrangement)
 
 let private findEntry (psarc: PSARC) (name: string) =
     psarc.Manifest |> List.tryFind (fun n -> n.Equals(name, StringComparison.OrdinalIgnoreCase))
@@ -112,7 +121,10 @@ let private songsIn (path: string) =
     try
         use psarc = PSARC.OpenFile path
         let platform = platformOf path
-        readInstrumental psarc
+        let all = readAll psarc
+        let sung = all |> List.filter (fun a -> isVocals a.Arrangement) |> List.map (fun a -> a.Key.ToLowerInvariant()) |> set
+        all
+        |> List.filter (fun a -> a.Title <> "" && isInstrumental a.Arrangement)
         |> List.groupBy (fun a -> a.Key.ToLowerInvariant())
         |> List.map (fun (_, attrs) ->
             let first = attrs.Head
@@ -124,7 +136,8 @@ let private songsIn (path: string) =
               Year = first.Year
               Arrangements = attrs |> List.map (fun a -> a.Arrangement) |> List.distinct |> List.toArray
               Seconds = first.Seconds
-              HasAudio = (findBank psarc platform first.Bank).IsSome })
+              HasAudio = (findBank psarc platform first.Bank).IsSome
+              HasLyrics = sung.Contains(first.Key.ToLowerInvariant()) })
         |> List.toArray
     with _ ->
         [||]
@@ -425,6 +438,50 @@ let private extractAudio (psarc: PSARC) (platform: Platform) (dir: string) (attr
     use ogg = File.OpenRead oggPath
     Library.saveAsset song "audio" name ogg.CopyTo
 
+/// La letra viene en el arreglo de voz: cada sílaba con su tiempo y sus marcas de fin de palabra y de línea.
+let private readLyrics (psarc: PSARC) (platform: Platform) (key: string) =
+    let folder = Platform.getPathPart platform Platform.Path.SNG
+    readAll psarc
+    |> List.tryFind (fun a -> isVocals a.Arrangement && a.Key.Equals(key, StringComparison.OrdinalIgnoreCase))
+    |> Option.bind (fun a -> findEntry psarc $"songs/bin/%s{folder}/%s{Path.GetFileNameWithoutExtension a.Manifest}.sng")
+    |> Option.map (fun entry ->
+        use stream = psarc.GetEntryStream(entry).GetAwaiter().GetResult()
+        let sng = SNG.fromStream stream platform |> Async.RunSynchronously
+        sng.Vocals |> Array.map (fun v -> v.Time, v.Length, v.Lyric) |> Lyrics.fromVocals)
+
+/// La portada viene en tres tamaños; en un paquete con varias canciones, cada una lleva su clave en el nombre.
+let private artEntry (psarc: PSARC) (key: string) (size: int) =
+    let suffix = $"_%d{size}.dds"
+    let arts = psarc.Manifest |> List.filter (fun n -> n.StartsWith("gfxassets/album_art/", StringComparison.OrdinalIgnoreCase) && n.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+    arts
+    |> List.tryFind (fun n -> n.Contains(key, StringComparison.OrdinalIgnoreCase))
+    |> Option.orElse (if arts.Length = 1 then Some arts.Head else None)
+
+let private artJpeg (psarc: PSARC) (key: string) (size: int) =
+    artEntry psarc key size
+    |> Option.map (fun name ->
+        use stream = psarc.GetEntryStream(name).GetAwaiter().GetResult()
+        use image = new ImageMagick.MagickImage(stream)
+        image.Format <- ImageMagick.MagickFormat.Jpeg
+        image.Quality <- 88u
+        image.ToByteArray())
+
+let private thumbs = Collections.Concurrent.ConcurrentDictionary<string, byte[]>()
+let private thumbSize = 64
+
+/// La miniatura para la lista de búsqueda; se guarda en memoria porque la lista se pide muchas veces.
+let thumbnail (entry: Entry) =
+    let id = $"%s{entry.Path}|%s{entry.Key}"
+    match thumbs.TryGetValue id with
+    | true, bytes -> Some bytes
+    | _ ->
+        try
+            use psarc = PSARC.OpenFile entry.Path
+            artJpeg psarc entry.Key thumbSize
+            |> Option.map (fun bytes -> thumbs[id] <- bytes; bytes)
+        with _ ->
+            None
+
 /// Deja la canción en la biblioteca. Si ya estaba, conserva sus ajustes y su audio.
 let openEntry (entry: Entry) =
     let dir = Path.Combine(Path.GetTempPath(), "MidiToDlc", Guid.NewGuid().ToString("N"))
@@ -451,6 +508,10 @@ let openEntry (entry: Entry) =
                     None
                 with e ->
                     Some e.Message
+        // La letra y la portada se agregan también a las que ya estaban, que se abrieron antes de que existieran
+        (try readLyrics psarc platform entry.Key |> Option.iter (Lyrics.save song) with _ -> ())
+        if song.ArtName.IsNone then
+            try artJpeg psarc entry.Key 256 |> Option.iter (fun bytes -> Library.saveAsset song "art" "portada.jpg" (fun s -> s.Write(bytes, 0, bytes.Length))) with _ -> ()
         (Library.tryFind song.Id).Value, isNew, audioError
     finally
         try Directory.Delete(dir, true) with _ -> ()

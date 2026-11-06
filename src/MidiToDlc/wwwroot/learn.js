@@ -57,9 +57,18 @@ window.Learn = (() => {
   const HINT_S = 0.9;          // cuánto dura la indicación de un fallo
   const BLINK_SPEED = 22;
   const WAIT_PULSE_MS = 180;
+  // La misma nota repetida en la misma cuerda se ve unida, mientras no pase más de esto entre una y otra
+  const REPEAT_GAP_S = 2;
+  const SEQ_KEY = "midiToDlc.noteList", LYRICS_KEY = "midiToDlc.lyrics";
+  const LYRIC_LEAD_S = 1.2;    // la línea aparece un poco antes de cantarla
+  const LYRIC_HOLD_S = 2;      // y se queda un poco después
+  const CAMERA_SHADE = 0.12;   // apenas oscurece la cámara, para que las notas se lean sin taparla
   const HIGHEST_FRET = 24;
   const TUNE_SMOOTH = 0.35, TUNE_OK_CENTS = 15;
   const TOLERANCE_KEY = "midiToDlc.hitWindowMs";
+  const TAB_STRIP_KEY = "midiToDlc.tabStrip", TUNE_FIRST_KEY = "midiToDlc.tuneFirst";
+  // Afinador: qué tan cerca de una cuerda al aire hay que estar, y cuánto sostenerla afinada
+  const TUNER_NEAR = 2.5, TUNER_OK_CENTS = 8, TUNER_HOLD_MS = 600, TUNER_RANGE = 50;
   const DEFAULT_TOLERANCE_MS = 150;
   const DISPLAY_FONT = getComputedStyle(document.documentElement).getPropertyValue("--display").trim() || "sans-serif";
 
@@ -86,6 +95,7 @@ window.Learn = (() => {
   let records = {};            // por instrumento: "velocidad|nivel" → { pct, points, stars, date }
   let history = {};            // por instrumento: los intentos completos, del más viejo al más nuevo
   let adaptive = {};           // por instrumento: el nivel de cada sección
+  let lastRuns = {};           // por instrumento: la última partida, cuente o no para el récord
   let levelChoice = ALL_NOTES; // "1"…"5" o "auto"
   let allGems = [];
   let sectionLevels = [];
@@ -95,10 +105,18 @@ window.Learn = (() => {
   let chordSoon = false;
   let feedbackTimer = null;
   let tune = 0;
+  let tuner = { string: -1, since: 0, cents: 0, done: new Set() };
   let tunePitch = null;
   let loop = null;             // { from, to, pass, last }: el tramo que se repite
   let waiting = null;          // la nota en la que la canción se detuvo a esperar
   let drag = null;
+  let viewMode = "game";       // "game", "camGame" (cámara con las notas encima) o "camTab" (cámara con la tablatura)
+  let stripBefore = null;      // cómo estaba la tablatura antes de pasar a cámara + tablatura
+  const cameraBehind = () => viewMode !== "game";
+  let sequence = [];           // la lista de notas en orden, con las repetidas juntas
+  let seqIndex = -1;
+  let lyrics = { songId: null, lines: [] };
+  let lyricLine = -2, lyricSung = -1;
 
   /* ---------- Datos ---------- */
   function buildGems(source) {
@@ -150,9 +168,28 @@ window.Learn = (() => {
   const levelLimit = (gem) => levelChoice === "auto" ? sectionLevels[gem.section] || 1 : Number(levelChoice);
 
   /* Las notas que se tocan según el nivel; lo demás se dibuja y califica como si no existiera */
+  /* Si la cuerda repite el mismo traste, la nota sigue encendida hasta que cambie */
+  function linkRepeats(list) {
+    const lastOn = new Map();
+    list.forEach(gem => gem.notes.forEach(note => {
+      note.next = null;
+      note.holdEnd = gem.t + gem.dur;
+      const prev = lastOn.get(note.string);
+      if (prev && prev.note.fret === note.fret && gem.t - prev.end < REPEAT_GAP_S) prev.note.next = note;
+      lastOn.set(note.string, { note, end: gem.t + gem.dur });
+      note.t = gem.t;
+    }));
+    for (let i = list.length - 1; i >= 0; i--) {
+      list[i].notes.forEach(note => { if (note.next) note.holdEnd = Math.max(note.holdEnd, note.next.holdEnd); });
+      list[i].reach = Math.max(list[i].t + list[i].dur, ...list[i].notes.map(n => n.next ? n.next.t : 0));
+    }
+  }
+
   function rebuildVisible() {
     gems = allGems.filter(g => g.level <= levelLimit(g));
     gems.forEach(g => { g.state = g.state || "pending"; });
+    linkRepeats(gems);
+    buildSequence();
     anchors = buildAnchors(gems);
     progress = buildProgress(gems);
     if (judge) judge.gems = gems;
@@ -251,17 +288,36 @@ window.Learn = (() => {
     g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(c.x, c.y); g.lineTo(d.x, d.y); g.closePath();
   }
 
-  function drawBackground(g, view) {
-    const sky = g.createLinearGradient(0, 0, 0, view.H);
-    sky.addColorStop(0, "#071318"); sky.addColorStop(0.45, "#0a1f26"); sky.addColorStop(1, "#050709");
-    g.fillStyle = sky;
+  /* La cámara llena la pantalla, recortada para no deformarse */
+  function drawCamera(g, view) {
+    const video = $("lnCam");
+    if (!video.videoWidth) return false;
+    const scale = Math.max(view.W / video.videoWidth, view.H / video.videoHeight);
+    const w = video.videoWidth * scale, h = video.videoHeight * scale;
+    g.drawImage(video, (view.W - w) / 2, (view.H - h) / 2, w, h);
+    g.fillStyle = `rgba(5,7,9,${CAMERA_SHADE})`;
     g.fillRect(0, 0, view.W, view.H);
+    return true;
+  }
+
+  /* Con la cámara no hay cielo ni piso: solo las líneas de los trastes, las notas y el mástil */
+  function drawBackground(g, view) {
+    const camera = cameraBehind() && drawCamera(g, view);
+    if (!camera) {
+      const sky = g.createLinearGradient(0, 0, 0, view.H);
+      sky.addColorStop(0, "#071318"); sky.addColorStop(0.45, "#0a1f26"); sky.addColorStop(1, "#050709");
+      g.fillStyle = sky;
+      g.fillRect(0, 0, view.W, view.H);
+    }
+    if (viewMode === "camTab") return;
     const low = Math.floor(cam.center - cam.frets), high = Math.ceil(cam.center + cam.frets);
-    floorQuad(g, view, low, high, 0, LOOK_AHEAD_S);
-    const floor = g.createLinearGradient(0, view.horizon, 0, view.ground);
-    floor.addColorStop(0, "rgba(14,40,50,.25)"); floor.addColorStop(1, "rgba(16,44,54,.9)");
-    g.fillStyle = floor;
-    g.fill();
+    if (!camera) {
+      floorQuad(g, view, low, high, 0, LOOK_AHEAD_S);
+      const floor = g.createLinearGradient(0, view.horizon, 0, view.ground);
+      floor.addColorStop(0, "rgba(14,40,50,.25)"); floor.addColorStop(1, "rgba(16,44,54,.9)");
+      g.fillStyle = floor;
+      g.fill();
+    }
     g.lineWidth = 1;
     for (let f = Math.max(low, 0); f <= high; f++) {
       const a = project(view, f, 0, 0), b = project(view, f, 0, LOOK_AHEAD_S);
@@ -327,6 +383,16 @@ window.Learn = (() => {
     const color = gemColor(gem, note.string);
     const open = note.fret === 0;
     const { x, width: size } = notePlace(gem, note);
+    // Hasta la siguiente vez que suena la misma nota: una banda que no se apaga
+    if (note.next && note.next.t - gem.t + z > 0) {
+      const near = project(view, x, height, Math.max(z, 0)), far = project(view, x, height, Math.min(note.next.t - gem.t + z, LOOK_AHEAD_S));
+      g.strokeStyle = STRING_COLORS[note.string] || HIT_COLOR; g.globalAlpha = 0.55;
+      g.lineWidth = Math.max(3, view.unit * (open ? 0.5 : 0.42) * near.s);
+      g.lineCap = "round";
+      g.beginPath(); g.moveTo(near.x, near.y); g.lineTo(far.x, far.y); g.stroke();
+      g.lineCap = "butt";
+      g.globalAlpha = 1;
+    }
     if (gem.dur > 0.25 && z + gem.dur > 0 && !open) {
       const near = project(view, x, height, Math.max(z, 0)), far = project(view, x, height, Math.min(z + gem.dur, LOOK_AHEAD_S));
       g.strokeStyle = color; g.globalAlpha = 0.35;
@@ -385,7 +451,7 @@ window.Learn = (() => {
 
   function drawGems(g, view, pos, count) {
     let first = 0;
-    while (first < gems.length && gems[first].t + gems[first].dur < pos - LOOK_BEHIND_S) first++;
+    while (first < gems.length && (gems[first].reach ?? gems[first].t + gems[first].dur) < pos - LOOK_BEHIND_S) first++;
     let last = first;
     while (last < gems.length && gems[last].t < pos + LOOK_AHEAD_S) last++;
     for (let i = last - 1; i >= first; i--) {
@@ -438,6 +504,24 @@ window.Learn = (() => {
     g.textAlign = "left"; g.textBaseline = "middle";
     g.strokeText(label, p.x + 21, p.y - 40);
     g.fillText(label, p.x + 21, p.y - 40);
+  }
+
+  /* Mientras se repite la misma nota, su lugar en el mástil queda encendido */
+  function drawHolds(g, view, pos, count) {
+    for (const gem of gems) {
+      if (gem.t > pos) break;
+      gem.notes.forEach(note => {
+        if (!note.next || note.next.t <= pos) return;
+        const { x, width } = notePlace(gem, note);
+        g.strokeStyle = STRING_COLORS[note.string] || HIT_COLOR;
+        g.shadowColor = g.strokeStyle; g.shadowBlur = 18;
+        g.lineWidth = 3.5;
+        g.globalAlpha = 0.9;
+        neckBox(g, view, x, width, stringHeight(note.string, count), 1);
+      });
+    }
+    g.globalAlpha = 1;
+    g.shadowBlur = 0;
   }
 
   function drawHints(g, view, pos, count) {
@@ -612,12 +696,19 @@ window.Learn = (() => {
     const view = layout($("lnCanvas"));
     const count = tab.openStrings.length;
     drawBackground(view.g, view);
-    drawAnchors(view.g, view, pos);
-    drawBeats(view.g, view, pos);
-    drawGems(view.g, view, pos, count);
-    drawNeck(view.g, view, pos, dt, count);
-    drawHints(view.g, view, pos, count);
+    if (viewMode !== "camTab") {
+      drawAnchors(view.g, view, pos);
+      drawBeats(view.g, view, pos);
+      drawGems(view.g, view, pos, count);
+      drawNeck(view.g, view, pos, dt, count);
+      drawHolds(view.g, view, pos, count);
+      drawHints(view.g, view, pos, count);
+    }
     drawProgress(view.g, view, pos);
+    if (!$("lnTabCanvas").hidden) api().drawTab($("lnTabCanvas"), tab, pos);
+    if (!$("lnTuner").hidden) updateTuner(now);
+    if (!$("lnSeq").hidden) updateSequence(pos);
+    updateLyrics(pos);
     updateHud(pos);
     if (api().isPlaying() && !waiting) {
       const pendingGem = judge && $("lnWait").checked ? judge.current() : null;
@@ -955,6 +1046,12 @@ window.Learn = (() => {
     return Math.min(earned, cap);
   }
 
+  /* La última partida de cada instrumento, aunque haya sido con espera o saltando partes */
+  function saveLast(entry) {
+    lastRuns[tab.key] = { ...entry, date: new Date().toISOString(), speed: runSpeed, level: levelChoice };
+    window.Library.touch();
+  }
+
   function saveRun(entry) {
     const key = `${entry.speed}|${entry.level}`;
     const mine = records[tab.key] = records[tab.key] || {};
@@ -1011,6 +1108,219 @@ window.Learn = (() => {
     if (wanted) selectTab(wanted);
   }
 
+  /* ---------- Notas en orden ---------- */
+  // Cuerda 1 es la más aguda, como se dice al enseñar
+  const stringNumber = (string) => tab.openStrings.length - string;
+  const gemSignature = (gem) => gem.notes.map(n => `${n.string}:${n.fret}`).sort().join(",");
+
+  function buildSequence() {
+    sequence = [];
+    gems.forEach(gem => {
+      const last = sequence[sequence.length - 1];
+      if (last && last.signature === gemSignature(gem) && gem.t - last.end < REPEAT_GAP_S) {
+        last.count++;
+        last.end = gem.t + gem.dur;
+        return;
+      }
+      sequence.push({ t: gem.t, end: gem.t + gem.dur, count: 1, signature: gemSignature(gem), gem });
+    });
+    seqIndex = -1;
+    if (!$("lnSeq").hidden) renderSequence();
+  }
+
+  function sequenceItem(item, i) {
+    const li = document.createElement("li");
+    const gem = item.gem;
+    const notes = [...gem.notes].sort((a, b) => b.string - a.string);
+    const names = gem.pitches.map(p => `${api().noteName(p)} (${api().latinName(p)})`).join(" + ");
+    const where = notes.map(n => `cuerda ${stringNumber(n.string)} · traste ${n.fret}`).join(" / ");
+    const time = document.createElement("span");
+    time.className = "ln-seq-time"; time.textContent = formatTime(item.t);
+    const name = document.createElement("b");
+    name.textContent = names;
+    const count = document.createElement("span");
+    count.className = "ln-seq-count"; count.textContent = item.count > 1 ? `×${item.count}` : "";
+    const place = document.createElement("small");
+    place.textContent = where;
+    place.style.color = notes.length === 1 ? STRING_COLORS[notes[0].string] : "";
+    li.append(time, name, count, place);
+    li.dataset.index = i;
+    li.title = "Ir a esta nota";
+    return li;
+  }
+
+  function renderSequence() {
+    $("lnSeqList").replaceChildren(...sequence.map(sequenceItem));
+    $("lnSeqCount").textContent = `${gems.length} notas`;
+    seqIndex = -1;
+  }
+
+  function updateSequence(pos) {
+    let i = seqIndex >= 0 && sequence[seqIndex]?.t <= pos + 0.05 ? seqIndex : 0;
+    while (i + 1 < sequence.length && sequence[i + 1].t <= pos + 0.05) i++;
+    if (!sequence.length || sequence[0].t > pos + 0.05) i = -1;
+    if (i === seqIndex) return;
+    $("lnSeqList").children[seqIndex]?.classList.remove("current");
+    seqIndex = i;
+    const li = $("lnSeqList").children[i];
+    if (!li) return;
+    li.classList.add("current");
+    // A mano: scrollIntoView también movería la pantalla del juego
+    const list = $("lnSeqList");
+    list.scrollTo({ top: li.offsetTop - list.offsetTop - list.clientHeight / 2, behavior: "smooth" });
+  }
+
+  function showSequence(on) {
+    $("lnSeq").hidden = !on;
+    $("lnSeqOn").setAttribute("aria-pressed", String(on));
+    writeFlag(SEQ_KEY, on);
+    if (on && tab) renderSequence();
+  }
+
+  /* ---------- Letra ---------- */
+  function buildLines(syllables) {
+    const lines = [];
+    let line = null;
+    syllables.forEach(s => {
+      if (!line) { line = { syllables: [] }; lines.push(line); }
+      if (s.w) line.syllables.push(s);
+      if (s.e) line = null;
+    });
+    return lines.filter(l => l.syllables.length).map(l => ({
+      ...l, start: l.syllables[0].t, end: Math.max(...l.syllables.map(s => s.t + s.d)),
+    }));
+  }
+
+  async function loadLyrics() {
+    const id = window.Library.currentId?.();
+    if (id === lyrics.songId) return;
+    lyrics = { songId: id, lines: [] };
+    lyricLine = -2;
+    if (id) {
+      try {
+        const res = await fetch(`/api/songs/${id}/lyrics`);
+        if (res.ok && lyrics.songId === id) lyrics.lines = buildLines(await res.json());
+      } catch {}
+    }
+    $("lnLyricsLabel").hidden = !lyrics.lines.length;
+    $("lnLyrics").hidden = true;
+  }
+
+  function lyricSpans(line) {
+    return line.syllables.map((s, i) => {
+      const span = document.createElement("span");
+      span.textContent = s.w + (s.j || i === line.syllables.length - 1 ? "" : " ");
+      return span;
+    });
+  }
+
+  function updateLyrics(pos) {
+    const on = lyrics.lines.length > 0 && $("lnLyricsOn").checked;
+    const t = pos - api().offsetS();
+    let index = -1;
+    if (on) {
+      for (let i = 0; i < lyrics.lines.length; i++) {
+        if (lyrics.lines[i].start - LYRIC_LEAD_S <= t) index = i; else break;
+      }
+      const line = lyrics.lines[index];
+      const next = lyrics.lines[index + 1];
+      // Entre estrofas, si falta mucho para la siguiente, no se deja la anterior en pantalla
+      if (line && t > line.end + LYRIC_HOLD_S && !(next && next.start - LYRIC_LEAD_S * 2 <= t)) index = -1;
+    }
+    $("lnLyrics").hidden = index < 0;
+    $("learn").classList.toggle("with-lyrics", index >= 0);
+    if (index < 0) { lyricLine = -1; return; }
+    if (index !== lyricLine) {
+      lyricLine = index;
+      lyricSung = -1;
+      $("lnLyricNow").replaceChildren(...lyricSpans(lyrics.lines[index]));
+      const next = lyrics.lines[index + 1];
+      $("lnLyricNext").replaceChildren(...(next ? lyricSpans(next) : []));
+    }
+    const syllables = lyrics.lines[index].syllables;
+    let sung = -1;
+    while (sung + 1 < syllables.length && syllables[sung + 1].t <= t) sung++;
+    if (sung === lyricSung) return;
+    lyricSung = sung;
+    [...$("lnLyricNow").children].forEach((span, i) => span.classList.toggle("sung", i <= sung));
+  }
+
+  /* ---------- Vista: juego, o la cámara con el juego o la tablatura encima ---------- */
+  async function chooseView(mode) {
+    if (mode !== "game" && !window.Recorder.isOn()) {
+      $("lnViewMode").disabled = true;
+      await window.Recorder.turnOn();
+      $("lnViewMode").disabled = false;
+      if (!window.Recorder.isOn()) { setView("game"); $("lnRecBox").open = true; return; }
+    }
+    setView(mode);
+  }
+
+  function setView(mode) {
+    if (mode === "camTab" && viewMode !== "camTab") { stripBefore = !$("lnTabCanvas").hidden; showTabStrip(true); }
+    if (mode !== "camTab" && viewMode === "camTab" && stripBefore != null) { showTabStrip(stripBefore); stripBefore = null; }
+    viewMode = mode;
+    $("lnViewMode").value = mode;
+    $("learn").classList.toggle("camera-behind", mode !== "game");
+  }
+
+  /* ---------- Afinador ---------- */
+  function openTuner() {
+    tuner = { string: -1, since: 0, cents: 0, done: new Set() };
+    $("lnStart").hidden = true;
+    $("lnTuner").hidden = false;
+    $("lnTunerStrings").replaceChildren(...tab.openStrings.map((p, i) => {
+      const chip = document.createElement("span");
+      chip.className = "ln-tuner-string";
+      chip.dataset.i = i;
+      chip.textContent = `${api().noteName(p)} = ${api().latinName(p)}`;
+      return chip;
+    }));
+    $("lnTunerGo").focus();
+  }
+
+  /* La cuerda que suena es la al aire más cercana; se marca lista al sostenerla afinada */
+  function updateTuner(now) {
+    const bar = $("lnTunerBar");
+    const chips = [...$("lnTunerStrings").children];
+    if (heard == null) {
+      bar.dataset.state = "idle";
+      $("lnTunerNote").textContent = "—";
+      $("lnTunerText").textContent = mic ? "Toca una cuerda al aire" : "Micrófono apagado";
+      chips.forEach(c => c.classList.remove("current"));
+      tuner.string = -1;
+      return;
+    }
+    const p = Math.round(heard);
+    $("lnTunerNote").textContent = `${api().noteName(p)} = ${api().latinName(p)}`;
+    let string = -1, diff = Infinity;
+    tab.openStrings.forEach((open, i) => {
+      if (Math.abs(heard - open) < Math.abs(diff)) { diff = heard - open; string = i; }
+    });
+    if (Math.abs(diff) > TUNER_NEAR) {
+      bar.dataset.state = "idle";
+      $("lnTunerText").textContent = "No se parece a ninguna cuerda al aire";
+      chips.forEach(c => c.classList.remove("current"));
+      tuner.string = -1;
+      return;
+    }
+    const raw = diff * 100;
+    tuner.cents = string === tuner.string ? tuner.cents + (raw - tuner.cents) * TUNE_SMOOTH : raw;
+    if (string !== tuner.string) tuner.since = now;
+    tuner.string = string;
+    const cents = Math.round(tuner.cents);
+    const ok = Math.abs(cents) <= TUNER_OK_CENTS;
+    if (!ok) tuner.since = now;
+    else if (now - tuner.since >= TUNER_HOLD_MS) tuner.done.add(string);
+    bar.style.setProperty("--cents", String(Math.max(-TUNER_RANGE, Math.min(TUNER_RANGE, cents))));
+    bar.dataset.state = ok ? "ok" : "off";
+    $("lnTunerText").textContent = ok ? "Afinada" : cents > 0 ? `Alta +${cents}: afloja la cuerda` : `Baja ${cents}: aprieta la cuerda`;
+    chips.forEach((c, i) => {
+      c.classList.toggle("current", i === string);
+      c.classList.toggle("done", tuner.done.has(i));
+    });
+  }
+
   async function begin(withMic) {
     if (!tab) return;
     setStartMessage("");
@@ -1024,6 +1334,12 @@ window.Learn = (() => {
     } else {
       stopMic();
     }
+    if (withMic && $("lnTuneFirst").checked) { openTuner(); return; }
+    await launch(withMic);
+  }
+
+  async function launch(withMic) {
+    $("lnTuner").hidden = true;
     judge = null;
     prepareTab();
     judge = withMic ? new window.NoteJudge(gems, onResult) : null;
@@ -1070,6 +1386,7 @@ window.Learn = (() => {
     const timed = s.hits - s.waited;
     const mean = timed ? Math.round(s.totalError / timed) : 0;
     offerWeakStretch();
+    if (s.hits) saveLast({ pct, points: s.points, stars: s.waited ? 0 : starsFor(pct, gems.length / (allGems.length || 1), runSpeed), waited: s.waited > 0, whole: wholeRun });
     if (s.waited) {
       // Con la canción esperándote no hay tiempo que medir, y el resultado no compite con el récord
       $("lnSummary").textContent = `${pct}% · ${s.hits - s.retries} de ${total} a la primera`;
@@ -1119,8 +1436,14 @@ window.Learn = (() => {
     $("learn").hidden = false;
     $("lnStart").hidden = false;
     $("lnResult").hidden = true;
+    $("lnTuner").hidden = true;
+    $("lnTuneFirst").checked = readFlag(TUNE_FIRST_KEY, true);
+    showTabStrip(readFlag(TAB_STRIP_KEY, false));
+    $("lnLyricsOn").checked = readFlag(LYRICS_KEY, true);
+    loadLyrics();
     $("lnLevel").value = levelChoice;
     fillArrangements();
+    showSequence(readFlag(SEQ_KEY, false));
     lastFrame = performance.now();
     if (!tab) return;
     frameId = requestAnimationFrame(frame);
@@ -1134,11 +1457,14 @@ window.Learn = (() => {
     const p = api();
     p.pause();
     stopMic();
+    window.Recorder.shutdown();
+    setView("game");
     judge = null;
     loop = null;
     waiting = null;
     drag = null;
     hideFeedback();
+    $("lnTuner").hidden = true;
     $("learn").hidden = true;
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     p.setRate(Math.round(saved.rate * 100));
@@ -1174,6 +1500,12 @@ window.Learn = (() => {
     try { localStorage.setItem(key, value ? "1" : "0"); } catch {}
   }
 
+  function showTabStrip(on) {
+    $("lnTabStripOn").checked = on;
+    $("lnTabCanvas").hidden = !on;
+    writeFlag(TAB_STRIP_KEY, on);
+  }
+
   function togglePlay() {
     if (waiting) {
       const gem = waiting;
@@ -1189,7 +1521,7 @@ window.Learn = (() => {
   function onKey(ev) {
     if (!open || ev.ctrlKey || ev.metaKey) return;
     if (ev.key === "Escape") { ev.preventDefault(); close(); return; }
-    if (!$("lnStart").hidden || ev.target.closest?.("select, input")) return;
+    if (!$("lnStart").hidden || !$("lnTuner").hidden || ev.target.closest?.("select, input")) return;
     if (ev.key === " " && !ev.target.closest?.("button")) { ev.preventDefault(); togglePlay(); }
     else if (ev.key === "ArrowLeft") { ev.preventDefault(); seekTo(api().position() - SEEK_STEP_S); }
     else if (ev.key === "ArrowRight") { ev.preventDefault(); seekTo(api().position() + SEEK_STEP_S); }
@@ -1197,12 +1529,44 @@ window.Learn = (() => {
     else if (ev.key.toLowerCase() === "l") toggleLoop();
   }
 
+  /* Los paneles de Ajustes y Grabar se abren hacia arriba desde su botón: se corren para que no se salgan de la pantalla */
+  const PANEL_MARGIN = 8;
+  function fitPanel(details) {
+    const body = details.querySelector(".ln-settings-body");
+    if (!details.open || !body) return;
+    body.style.left = "0px";
+    body.style.maxHeight = `${Math.max(160, details.getBoundingClientRect().top - 10 - PANEL_MARGIN)}px`;
+    const r = body.getBoundingClientRect();
+    let shift = 0;
+    if (r.right > innerWidth - PANEL_MARGIN) shift = innerWidth - PANEL_MARGIN - r.right;
+    if (r.left + shift < PANEL_MARGIN) shift = PANEL_MARGIN - r.left;
+    body.style.left = `${shift}px`;
+  }
+
   function init() {
     $("learnOpen").addEventListener("click", openLearn);
+    document.querySelectorAll("#learn details.ln-settings").forEach(d => {
+      d.addEventListener("toggle", () => fitPanel(d));
+      // Al encender la cámara el panel crece: se vuelve a acomodar
+      new ResizeObserver(() => fitPanel(d)).observe(d.querySelector(".ln-settings-body"));
+    });
+    window.addEventListener("resize", () => document.querySelectorAll("#learn details.ln-settings[open]").forEach(fitPanel));
     $("lnClose").addEventListener("click", close);
     $("lnStartClose").addEventListener("click", close);
     $("lnBegin").addEventListener("click", () => begin(true));
     $("lnNoMic").addEventListener("click", () => begin(false));
+    $("lnTunerGo").addEventListener("click", () => launch(true));
+    $("lnTunerBack").addEventListener("click", () => { $("lnTuner").hidden = true; $("lnStart").hidden = false; });
+    $("lnTuneFirst").addEventListener("change", () => writeFlag(TUNE_FIRST_KEY, $("lnTuneFirst").checked));
+    $("lnTabStripOn").addEventListener("change", () => showTabStrip($("lnTabStripOn").checked));
+    $("lnViewMode").addEventListener("change", () => chooseView($("lnViewMode").value));
+    $("lnSeqOn").addEventListener("click", () => showSequence($("lnSeq").hidden));
+    $("lnSeqClose").addEventListener("click", () => showSequence(false));
+    $("lnSeqList").addEventListener("click", (ev) => {
+      const li = ev.target.closest("li");
+      if (li) seekTo(sequence[Number(li.dataset.index)].t - LOOP_LEAD_S * api().rate());
+    });
+    $("lnLyricsOn").addEventListener("change", () => writeFlag(LYRICS_KEY, $("lnLyricsOn").checked));
     $("lnPlay").addEventListener("click", togglePlay);
     $("lnBack").addEventListener("click", () => seekTo(api().position() - SEEK_STEP_S));
     $("lnRestart").addEventListener("click", () => { $("lnResult").hidden = true; restart(); });
@@ -1277,13 +1641,17 @@ window.Learn = (() => {
 
   return {
     isOpen: () => open,
-    getState: () => ({ best, tab: lastTabKey, records, history, adaptive, level: levelChoice }),
+    showTabStrip,
+    cameraBehind,
+    cameraOff: () => setView("game"),
+    getState: () => ({ best, tab: lastTabKey, records, history, adaptive, level: levelChoice, last: lastRuns }),
     setState: (state) => {
       best = state?.best || {};
       lastTabKey = state?.tab ?? null;
       records = state?.records || {};
       history = state?.history || {};
       adaptive = state?.adaptive || {};
+      lastRuns = state?.last || {};
       levelChoice = state?.level ?? ALL_NOTES;
     },
   };

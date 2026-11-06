@@ -5,6 +5,17 @@ window.Library = (() => {
   const DELETE_CONFIRM_MS = 4000;
   const PSARC_POLL_MS = 1000;
   const PSARC_TYPING_MS = 200;
+  const SORT_KEY = "midiToDlc.librarySort";
+  const INSTRUMENTS = { lead: "Guitarra", rhythm: "Rítmica", bass: "Bajo" };
+  // Notas por segundo de la parte más rápida: dónde empieza cada nivel de dificultad
+  const DIFFICULTY_STEPS = [1.5, 2.5, 4, 6];
+  const SORTS = {
+    recent: () => 0,
+    title: (a, b) => songName(a).localeCompare(songName(b), "es"),
+    artist: (a, b) => (a.artist || "~").localeCompare(b.artist || "~", "es") || songName(a).localeCompare(songName(b), "es"),
+    level: (a, b) => a.difficulty - b.difficulty,
+    score: (a, b) => achieved(b) - achieved(a),
+  };
   const ASSETS = {
     audio: { field: "audioName", label: "Este audio", saving: "Guardando el audio…" },
     art: { field: "artName", label: "Esta portada", saving: "Guardando la portada…" },
@@ -28,8 +39,73 @@ window.Library = (() => {
   }
 
   /* ---------- Lista ---------- */
+  const parse = (text) => { try { return JSON.parse(text) || {}; } catch { return {}; } };
+  const levelOf = (nps) => 1 + DIFFICULTY_STEPS.filter(s => nps >= s).length;
+  const stars = (n) => "★".repeat(n) + "☆".repeat(5 - n);
+  const instrumentName = (key) => INSTRUMENTS[key] || null;
+  const achieved = (song) => Math.max(summary(song).best ?? -1, summary(song).last?.pct ?? -1);
+
+  /* Qué instrumentos tiene, la última partida y el mejor resultado, de lo que guarda Aprende la canción */
+  function summary(song) {
+    if (song._summary?.settings === song.settings) return song._summary;
+    const settings = parse(song.settings);
+    const arrangements = settings.arrangements || {};
+    const instruments = Object.keys(INSTRUMENTS).filter(k => arrangements[k]?.on).map(instrumentName);
+    const learn = settings.preview?.learn || {};
+    let last = null;
+    const consider = (key, run) => { if (run?.date && (!last || run.date > last.date)) last = { ...run, instrument: instrumentName(key) }; };
+    Object.entries(learn.history || {}).forEach(([key, runs]) => (runs || []).forEach(run => consider(key, run)));
+    Object.entries(learn.last || {}).forEach(([key, run]) => consider(key, run));
+    const bests = Object.entries(learn.best || {}).filter(([, n]) => typeof n === "number");
+    const top = bests.sort((a, b) => b[1] - a[1])[0];
+    song._summary = { settings: song.settings, instruments, last, best: top ? top[1] : null, bestInstrument: top ? instrumentName(top[0]) : null };
+    return song._summary;
+  }
+
+  function badge(text, cls = "") {
+    const b = document.createElement("span");
+    b.className = "lib-badge " + cls;
+    b.textContent = text;
+    return b;
+  }
+
+  function thumb(src) {
+    const box = document.createElement("div");
+    box.className = "lib-thumb";
+    if (src) {
+      const img = document.createElement("img");
+      img.src = src; img.alt = ""; img.loading = "lazy"; img.width = 48; img.height = 48;
+      img.addEventListener("error", () => img.remove());
+      box.append(img);
+    }
+    return box;
+  }
+
+  function scoreLine(song) {
+    const { last, best, bestInstrument } = summary(song);
+    const line = document.createElement("div");
+    line.className = "lib-score";
+    if (!last) {
+      line.textContent = best != null ? `Mejor resultado: ${best}%${bestInstrument ? " · " + bestInstrument : ""}` : "Sin jugar";
+      line.classList.toggle("done", (best ?? 0) >= 90);
+      return line;
+    }
+    const when = new Date(last.date).toLocaleDateString("es", { day: "numeric", month: "short" });
+    const how = last.waited ? " · con espera" : last.whole === false ? " · por partes" : "";
+    line.textContent = `Última partida: ${last.waited ? "" : stars(last.stars || 0) + " "}${last.pct}%${last.instrument ? " · " + last.instrument : ""}${how} · ${when}` + (best != null && best > last.pct ? ` · mejor ${best}%` : "");
+    line.classList.toggle("done", (best ?? 0) >= 90);
+    return line;
+  }
+
+  function sortedSongs() {
+    const words = $("libFilter").value.toLowerCase().split(/\s+/).filter(Boolean);
+    const found = songs.filter(s => words.every(w => `${songName(s)} ${s.artist}`.toLowerCase().includes(w)));
+    const sort = SORTS[$("libSort").value] || SORTS.recent;
+    return found.map((s, i) => [s, i]).sort(([a, i], [b, j]) => sort(a, b) || i - j).map(([s]) => s);
+  }
+
   function rowInfo(song) {
-    const settings = JSON.parse(song.settings);
+    const settings = parse(song.settings);
     const parts = [];
     if (song.artist) parts.push(song.artist);
     parts.push(song.audioName ? "con audio" : "sin audio");
@@ -109,7 +185,8 @@ window.Library = (() => {
     $("library").hidden = false;
     const box = $("libList");
     $("libEmpty").hidden = songs.length > 0;
-    box.replaceChildren(...songs.map(song => {
+    $("libTools").hidden = songs.length < 2;
+    box.replaceChildren(...sortedSongs().map(song => {
       const row = document.createElement("div");
       row.className = "lib-row" + (song.id === current?.id ? " open" : "");
       const info = document.createElement("div");
@@ -118,13 +195,24 @@ window.Library = (() => {
       name.className = "lib-name"; name.textContent = songName(song); name.title = songName(song);
       const sub = document.createElement("div");
       sub.className = "lib-sub"; sub.textContent = rowInfo(song);
-      info.append(name, sub);
+      const badges = document.createElement("div");
+      badges.className = "lib-badges";
+      summary(song).instruments.forEach(n => badges.append(badge(n)));
+      if (song.hasLyrics) badges.append(badge("Letra", "lyrics"));
+      if (song.difficulty) {
+        const level = levelOf(song.difficulty);
+        badges.append(badge(`Dificultad ${"●".repeat(level)}${"○".repeat(5 - level)}`, "level"));
+      }
+      info.append(name, sub, badges, scoreLine(song));
       const open = document.createElement("button");
       open.type = "button"; open.className = "btn mini"; open.textContent = song.id === current?.id ? "Abierta" : "Abrir";
       open.disabled = song.id === current?.id;
       open.setAttribute("aria-label", `Abrir ${songName(song)}`);
       open.addEventListener("click", () => openSong(song));
-      row.append(info, open, driveButton(song), infoButton(song), deleteButton(song));
+      const actions = document.createElement("div");
+      actions.className = "lib-actions";
+      actions.append(open, driveButton(song), infoButton(song), deleteButton(song));
+      row.append(thumb(song.artName ? `/api/songs/${song.id}/files/art` : null), info, actions);
       return row;
     }));
   }
@@ -392,14 +480,26 @@ window.Library = (() => {
     const sub = document.createElement("div");
     sub.className = "lib-sub";
     const minutes = `${Math.floor(entry.seconds / 60)}:${String(Math.round(entry.seconds % 60)).padStart(2, "0")}`;
-    sub.textContent = [entry.artist, entry.album, entry.year || "", entry.arrangements.join(", "), entry.seconds ? minutes : "", entry.hasAudio ? "" : "sin audio"].filter(Boolean).join(" · ");
-    info.append(name, sub);
+    sub.textContent = [entry.artist, entry.album, entry.year || "", entry.seconds ? minutes : "", entry.hasAudio ? "" : "sin audio"].filter(Boolean).join(" · ");
+    const badges = document.createElement("div");
+    badges.className = "lib-badges";
+    entry.arrangements.forEach(a => badges.append(badge(a)));
+    if (entry.hasLyrics) badges.append(badge("Letra", "lyrics"));
+    info.append(name, sub, badges);
     const open = document.createElement("button");
     open.type = "button"; open.className = "btn mini"; open.textContent = "Abrir";
     open.setAttribute("aria-label", `Abrir ${entry.title}`);
     open.addEventListener("click", () => openPsarc(entry, open));
-    row.append(info, open);
+    row.append(thumb(`/api/psarc/art?${new URLSearchParams({ path: entry.path, key: entry.key })}`), info, open);
     return row;
+  }
+
+  /* En la búsqueda solo se puede ordenar por título o artista: lo demás se sabe al abrirla */
+  function sortPsarc(list) {
+    const by = $("libSort").value;
+    if (by !== "title" && by !== "artist") return list;
+    const text = (e) => (by === "title" ? e.title : `${e.artist} ${e.title}`).toLowerCase();
+    return [...list].sort((a, b) => text(a).localeCompare(text(b), "es"));
   }
 
   async function psarcSearch() {
@@ -407,7 +507,7 @@ window.Library = (() => {
     const query = new URLSearchParams({ q: $("psarcQuery").value, folder: $("psarcFolder").value });
     const data = await (await fetch(`/api/psarc?${query}`)).json();
     if (!$("psarcFolder").value) $("psarcFolder").value = data.folder;
-    $("psarcList").replaceChildren(...data.songs.map(psarcRow));
+    $("psarcList").replaceChildren(...sortPsarc(data.songs).map(psarcRow));
     if (data.error) $("psarcInfo").textContent = data.error;
     else if (data.scanning) $("psarcInfo").textContent = `Leyendo la carpeta: ${data.scanned} de ${data.total} archivos.`;
     else if (!data.count) $("psarcInfo").textContent = "No hay canciones que coincidan.";
@@ -447,6 +547,14 @@ window.Library = (() => {
     setInterval(() => { if (window.Preview.isPlaying()) touch(); }, PLAYING_SAVE_MS);
     window.addEventListener("pagehide", save);
     $("libNew").addEventListener("click", () => { save(); location.reload(); });
+    try { $("libSort").value = localStorage.getItem(SORT_KEY) || "recent"; } catch {}
+    if (!$("libSort").value) $("libSort").value = "recent";
+    $("libSort").addEventListener("change", () => {
+      try { localStorage.setItem(SORT_KEY, $("libSort").value); } catch {}
+      render();
+      if ($("psarcBox").open) psarcSearch().catch(() => {});
+    });
+    $("libFilter").addEventListener("input", render);
     refresh().catch(() => setStatus("No se pudo leer la biblioteca.", "warn"));
     const search = () => psarcSearch().catch(() => { $("psarcInfo").textContent = "No se pudo buscar. ¿Se cerró MidiToDlc?"; });
     $("psarcBox").addEventListener("toggle", () => { if ($("psarcBox").open) search(); });
@@ -457,5 +565,5 @@ window.Library = (() => {
 
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
 
-  return { adopt, restoreForm, beforeLoad, loaded, markAudioFresh, isFilling, touch };
+  return { adopt, restoreForm, beforeLoad, loaded, markAudioFresh, isFilling, touch, currentId: () => current?.id ?? null };
 })();

@@ -33,7 +33,16 @@ Todo esto se guarda con la canción, y nada de esto cambia lo que se exporta.
 
 Las notas se ven con sus dos nombres: el americano y debajo el latino (`G4` y `Sol`). En la tablatura, el mástil y el teclado también.
 
+## Grabar un video
+La barra y la onda de **Grabar** muestran lo que entra, como al probar un micrófono. **Ocultar ▾** recoge el panel sin detener la grabación, y la pestaña sobre la cámara oculta su vista previa. En **Encima del video** puedes poner el juego, la tablatura o ambos sobre la cámara; **Opacidad** decide cuánto se ven. La tablatura del video es la que corre abajo con **Tablatura abajo**, que también puedes activar solo para leerla mientras tocas.
+
+En **Aprende la canción**, abre **Grabar**, elige cámara, audio y formato, y pulsa **Encender cámara**. Cuando la barra se mueva con el sonido, pulsa **Grabar** y luego **Detener y guardar**: el MP4 queda en tu carpeta de descargas. Si cierras la pantalla grabando, el video también se guarda.
+
+En **Audio** elige la entrada de tu instrumento. Lo que suena en la página (canción, sintetizador o metrónomo, según **Sonido**) se agrega solo, retrasado lo que tarda en llegar a tus audífonos para que quede a tiempo con lo que tocaste. Equilibra ambos con **Tu instrumento** y **Canción**. Cada uno tiene su medidor en dB, y hay otro para la **Mezcla final**: la marca blanca es el pico de los últimos segundos y la luz **CLIP** se queda prendida si ese canal saturó, hasta que le des clic. Si la barra se pone roja, baja la perilla de ganancia de la interfaz o el volumen de tu instrumento, según diga el aviso. Si prefieres grabar todo lo que suena en Windows, elige **Lo que suena en el PC**, comparte **Toda la pantalla** y activa el audio del sistema. Si suena la canción original, el dueño de la música puede reclamar el video y quedarse con los anuncios. Con el formato vertical, deja visible la ventana del navegador mientras grabas: si la minimizas, la imagen se detiene.
+
 ## Aprende la canción
+Al pulsar **Empezar** con micrófono pasas primero por el afinador del instrumento elegido: toca cada cuerda al aire hasta que quede en verde y luego pulsa **Empezar la canción**. Si no lo necesitas, desmarca **Pasar por el afinador antes de empezar**.
+
 El botón **Aprende la canción**, junto a la vista previa, abre una pantalla al estilo de Rocksmith: las notas vienen hacia el mástil con los colores de cada cuerda y la caja azul marca dónde poner la mano.
 
 1. Elige el instrumento (lead, rhythm, bass u otra pista) y afina como indica la pantalla.
@@ -42,13 +51,19 @@ El botón **Aprende la canción**, junto a la vista previa, abre una pantalla al
 
 Mientras tocas:
 - **Nota bien tocada:** se enciende en amarillo y se desvanece.
+- **La misma nota repetida en la misma cuerda:** se ve unida por una banda y su lugar en el mástil queda encendido hasta que la cuerda cambie de traste.
 - **Nota que llega:** se ilumina y un marco en el mástil se cierra sobre el lugar donde va a caer.
 - **Otra nota:** una flecha indica si subir o bajar y cuántos trastes, suponiendo que sigues en la misma cuerda.
 - **Nada a tiempo:** la cuerda que debías tocar parpadea.
 - **Fallo:** el mensaje dice si no sonó, si fue otra nota o si llegó a destiempo.
 - **Afinación:** un medidor muestra si la nota está alta o baja.
 
-Abajo cambias la velocidad, el sonido (original, sintetizador o ambos) y si suena tu instrumento. Espacio pausa, R reinicia, las flechas mueven 5 segundos, Esc sale. Saltar a otro punto reinicia la cuenta desde ahí, y al terminar ves el resultado.
+Abajo cambias la velocidad, el sonido (original, sintetizador o ambos) y si suena tu instrumento. También:
+- **Vista:** **Juego** es la pantalla normal. **Cámara + juego** pone tu cámara a pantalla completa con solo las notas, las cuerdas y el mástil encima. **Cámara + tablatura** deja la cámara con la tablatura abajo. La primera vez enciende la cámara.
+- **Notas en orden:** una lista de todas las notas de la canción como se tocan, con su nombre, cuerda (la 1 es la más aguda) y traste. Las repetidas seguidas se juntan (×3). La que suena se marca, y un clic salta a esa nota.
+- **Letra:** si la canción la trae, se ve arriba la línea que se canta, con las sílabas ya cantadas en morado, y la siguiente debajo. Sale del arreglo de voz de los `.psarc` o de los eventos de letra del MIDI (también `.kar`). Las canciones de Rocksmith que ya habías abierto antes la toman al pulsar de nuevo **Abrir** en la búsqueda.
+
+ Espacio pausa, R reinicia, las flechas mueven 5 segundos, Esc sale. Saltar a otro punto reinicia la cuenta desde ahí, y al terminar ves el resultado.
 
 Si tocando a tiempo te marca siempre tarde o temprano, es la demora de tu equipo: el resultado ofrece compensarla, y también puedes ajustar **Latencia** a mano.
 
@@ -71,6 +86,8 @@ Límites: el micrófono oye la nota pero no la cuerda, así que tocarla en otra 
 ## Mis canciones
 Cada MIDI que cargas queda guardado solo, con su audio y su portada. Arriba de la página, en **Mis canciones**, pulsa **Abrir** para volver a una canción tal como quedó: título, desfase, arreglos, afinaciones, pistas silenciadas, volúmenes, pestaña y el punto donde ibas. Los cambios se guardan solos, y si vuelves a subir el mismo MIDI se recupera lo guardado.
 - Se guarda en `Documentos\Rocksmith CDLC\Biblioteca`: una base de datos SQLite (`biblioteca.db`) y una carpeta con una copia de los archivos de cada canción. Ocupa lo mismo que esos archivos.
+- Cada canción muestra su portada, los instrumentos que tiene, si trae letra, su dificultad (de ● a ●●●●●, por los golpes por segundo del arreglo más rápido) y tu última partida, aunque haya sido con Espérame o por partes. En verde las que ya sacaste con 90% o más.
+- **Buscar** filtra por título o artista. **Ordenar por** Recientes, Título, Artista, Dificultad o Rendimiento (tu mejor porcentaje).
 - **Eliminar** borra la canción y esas copias. No toca tus archivos originales ni los `.psarc`.
 
 ## Buscar carátula y datos
@@ -89,7 +106,7 @@ Al crear una canción, o con **Datos CF** en **Mis canciones**, se crea `Artista
 4. Revisa los datos, acepta las normas y publica. El script nunca acepta las normas ni publica.
 
 ## Abrir canciones de Rocksmith (.psarc)
-En **Mis canciones**, despliega **Buscar en mis canciones de Rocksmith (.psarc)**. Lee la carpeta `C:\Rocksmith 2014 Edition - Remastered` (puedes escribir otra) y busca por artista, canción, álbum o nombre de archivo. Pulsa **Abrir** y la canción pasa a tu biblioteca con sus notas, su audio en ogg, su afinación y sus arreglos marcados, sin desfase.
+En **Mis canciones**, despliega **Buscar en mis canciones de Rocksmith (.psarc)**. Lee la carpeta `C:\Rocksmith 2014 Edition - Remastered` (puedes escribir otra) y busca por artista, canción, álbum o nombre de archivo. Cada resultado muestra la portada, sus arreglos y si trae letra. Pulsa **Abrir** y la canción pasa a tu biblioteca con sus notas, su audio en ogg, su portada, su letra, su afinación y sus arreglos marcados, sin desfase.
 - El paquete original no se modifica. Cada canción abierta ocupa en la biblioteca lo que su audio (unos 4 a 8 MB).
 - Se toman las notas del nivel más difícil de cada frase. Bends, slides y demás técnicas no pasan al MIDI.
 - La tablatura se recalcula con la digitación automática: las notas son las del paquete, pero la cuerda y el traste pueden ser distintos.

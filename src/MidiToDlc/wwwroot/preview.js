@@ -506,26 +506,24 @@ window.Preview = (() => {
   /* En pantallas angostas se ve menos tiempo, para que las notas no se pisen */
   const tabWindow = (width) => width < 560 ? 4 : 8;
 
-  function drawTab() {
-    const canvas = el("pvTabCanvas");
+  function drawTab(canvas = el("pvTabCanvas"), arr = currentArr, pos = position()) {
     if (canvas.offsetParent === null) return;
     const { g, w, h } = fit(canvas);
     g.clearRect(0, 0, w, h);
-    if (!currentArr) {
+    if (!arr) {
       g.fillStyle = COLORS.ink3; g.font = "14px " + token("--ui"); g.textAlign = "center";
       g.fillText("Activa un arreglo para ver su tablatura", w / 2, h / 2);
       return;
     }
     const labelW = TAB_LABEL_W;
     const laneW = w - labelW;
-    const pos = position();
     const windowS = tabWindow(w);
     const from = pos - windowS * TAB_PLAYHEAD;
     const to = from + windowS;
     const pxPerS = laneW / windowS;
     const off = offsetS();
     const X = (t) => labelW + (t - from) * pxPerS;
-    const strings = currentArr.openStrings.length;
+    const strings = arr.openStrings.length;
     const top = 26, bottom = 20;
     const gap = (h - top - bottom) / Math.max(strings - 1, 1);
     const Y = (s) => top + s * gap;   // la cuerda grave arriba, como en Rocksmith
@@ -555,13 +553,13 @@ window.Preview = (() => {
       const th = Math.max(1, 2.8 - s * 0.3);
       g.fillRect(labelW, Y(s) - th / 2, laneW, th);
       g.globalAlpha = 1;
-      drawStringName(g, currentArr.openStrings[s], labelW, Y(s));
+      drawStringName(g, arr.openStrings[s], labelW, Y(s));
     }
 
     // Notas (recortadas para que no invadan los nombres de las cuerdas)
     g.save();
     g.beginPath(); g.rect(labelW, 0, laneW, h); g.clip();
-    const notes = currentArr.notes;
+    const notes = arr.notes;
     const gemW = 24, gemH = Math.min(gap - 3, 18);
     const i0 = lowerBound(notes, (from - off - MAX_NOTE_S * 3) * 1000);
     const active = [];
@@ -1607,6 +1605,8 @@ window.Preview = (() => {
     source: () => sourceMode,
     hasAudio: () => el("audio").files.length > 0,
     audioContext: () => { ensureContext(); return ctx; },
+    songOutput: () => { ensureContext(); return master; },
+    drawTab: (canvas, tab, pos) => drawTab(canvas, tab, pos),
     trackOf: (tab) => tracks.find(t => t.id === tab.trackId),
     mutedTracks: () => tracks.filter(t => t.muted).map(t => t.id),
     setTrackMuted: (id, muted) => {

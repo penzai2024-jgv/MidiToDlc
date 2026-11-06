@@ -195,10 +195,22 @@
   .note { display: inline-grid; line-height: 1.15; }
   .note small { font-size: 12px; font-weight: 500; color: var(--ink-2); }
   .lib-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .lib-list { display: grid; gap: 6px; max-height: 300px; overflow: auto; margin-top: 12px; }
+  .lib-list { display: grid; gap: 6px; max-height: 440px; overflow: auto; margin-top: 12px; }
   .lib-list:empty { display: none; }
-  .lib-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 8px; padding: 8px 10px; background: var(--ground); border: 1px solid var(--line); border-radius: 3px; }
-  @media (max-width: 640px) { .lib-row { grid-template-columns: repeat(4, auto); } .lib-info { grid-column: 1 / -1; } }
+  .lib-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; background: var(--ground); border: 1px solid var(--line); border-radius: 3px; }
+  .lib-actions { display: flex; align-items: center; gap: 8px; }
+  @media (max-width: 640px) { .lib-actions { grid-column: 1 / -1; flex-wrap: wrap; } }
+  .lib-thumb { width: 48px; height: 48px; border-radius: 2px; overflow: hidden; background: var(--panel) center / 22px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23888'%3E%3Cpath d='M12 1v9.5a2.5 2.5 0 1 1-1-2V4L6 5v7.5a2.5 2.5 0 1 1-1-2V3z'/%3E%3C/svg%3E"); }
+  .lib-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .lib-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .lib-badges:empty { display: none; }
+  .lib-badge { padding: 1px 7px; font-size: 11.5px; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--ink-2); }
+  .lib-badge.lyrics { border-color: #b388ff; color: #cfb6ff; }
+  .lib-badge.level { letter-spacing: .04em; }
+  .lib-score { margin-top: 3px; font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .lib-score.done { color: #7cf29a; }
+  .lib-tools { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; margin-top: 10px; }
+  .lib-tools[hidden] { display: none; }
   .lib-row.open { border-left: 3px solid var(--go); }
   .lookup { grid-column: 1 / -1; margin-top: 10px; }
   .lookup-list:not(:empty) { display: grid; gap: 6px; margin-top: 8px; }
@@ -242,8 +254,71 @@
   .ln-settings { position: relative; }
   .ln-settings summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; }
   .ln-settings summary::-webkit-details-marker { display: none; }
-  .ln-settings-body { position: absolute; bottom: calc(100% + 10px); left: 0; display: grid; gap: 10px; width: max-content; max-width: calc(100vw - 32px); padding: 12px 14px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r); }
+  .ln-settings-body { position: absolute; bottom: calc(100% + 10px); left: 0; display: grid; gap: 10px; width: max-content; max-width: calc(100vw - 32px); max-height: 72vh; overflow: auto; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r); }
   .ln-settings-body label { justify-content: space-between; gap: 14px; }
+  .ln-cam-box { position: absolute; right: 16px; top: 104px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .ln-cam-box[hidden] { display: none; }
+  .ln-cam-tab { height: 24px; padding: 0 10px; font: 600 12px var(--ui); color: var(--ink); background: rgba(5,7,9,.82); border: 1px solid var(--line-strong); border-radius: var(--r); cursor: pointer; }
+  .ln-cam { width: min(280px, 30vw); aspect-ratio: 16 / 9; object-fit: cover; background: #000; border: 1px solid var(--line-strong); border-radius: var(--r); pointer-events: none; }
+  .ln-cam.vertical { width: min(170px, 24vw); aspect-ratio: 9 / 16; }
+  .ln-cam-box.collapsed .ln-cam { display: none; }
+  .learn canvas.ln-rec-wave { position: static; width: 280px; height: 64px; background: #050709; border: 1px solid var(--line); border-radius: 3px; }
+  .learn canvas.ln-rec-wave[hidden] { display: none; }
+  .ln-rec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 600; }
+  .learn canvas.ln-tab-strip { position: static; flex: 0 0 100%; height: 150px; background: rgba(5,7,9,.6); border-radius: var(--r); touch-action: auto; }
+  .learn canvas.ln-tab-strip[hidden] { display: none; }
+  .learn.camera-behind .ln-cam-box, .learn.camera-behind .ln-notes, .learn.camera-behind .ln-top { display: none; }
+  .ln-controls label[hidden] { display: none; }
+  .ln-lyrics { position: absolute; left: 50%; top: 50px; transform: translateX(-50%); width: min(900px, calc(100vw - 32px)); text-align: center; pointer-events: none; text-shadow: 0 2px 6px #000, 0 0 2px #000; }
+  .ln-lyrics[hidden] { display: none; }
+  .ln-lyrics p { margin: 0; }
+  .ln-lyrics .ln-lyric-line { font: 700 clamp(20px, 2.6vw, 30px)/1.25 var(--display); color: #fff; }
+  .ln-lyrics .ln-lyric-line .sung { color: #cfb6ff; }
+  .ln-lyrics .next { margin-top: 2px; font: 600 clamp(14px, 1.6vw, 18px)/1.25 var(--display); color: rgba(255,255,255,.55); }
+  .learn.with-lyrics .ln-feedback { top: 140px; }
+  .ln-seq { position: absolute; right: 16px; top: 104px; bottom: 120px; width: min(300px, 42vw); display: flex; flex-direction: column; background: rgba(5,7,9,.88); border: 1px solid var(--line-strong); border-radius: var(--r); }
+  .ln-seq[hidden] { display: none; }
+  .ln-seq-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); font-weight: 600; }
+  .ln-seq-head small { font-weight: 400; color: var(--ink-3); }
+  .ln-seq ol { list-style: none; margin: 0; padding: 4px; overflow: auto; flex: 1; }
+  .ln-seq li { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 0 8px; align-items: baseline; padding: 5px 6px; border-radius: 3px; cursor: pointer; font-size: 13px; }
+  .ln-seq li:hover { background: rgba(255,255,255,.06); }
+  .ln-seq li.current { background: rgba(255,210,60,.16); box-shadow: inset 3px 0 0 #ffd23c; }
+  .ln-seq li b { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ln-seq li small { grid-column: 2 / -1; font-size: 12px; color: var(--ink-2); }
+  .ln-seq-time { color: var(--ink-3); font-variant-numeric: tabular-nums; font-size: 12px; }
+  .ln-seq-count { font-weight: 700; color: #ffd23c; }
+  .learn:has(.ln-seq:not([hidden])) .ln-cam-box { right: calc(min(300px, 42vw) + 28px); }
+  .ln-tuner-strings { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 14px; }
+  .ln-tuner-string { padding: 4px 10px; font-size: 13px; border: 1px solid var(--line-strong); border-radius: var(--r); color: var(--ink-2); }
+  .ln-tuner-string.current { border-color: var(--ink); color: var(--ink); }
+  .ln-tuner-string.done { border-color: #7cf29a; color: #7cf29a; }
+  /* Medidas fijas: si el ✓ o el texto cambiaran el tamaño, el cuadro centrado saltaría y no dejaría afinar */
+  .ln-tuner-string { position: relative; padding-right: 24px; }
+  .ln-tuner-string.done::after { content: "✓"; position: absolute; right: 8px; }
+  .ln-tuner-now small { height: 1.4em; line-height: 1.4em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ln-tuner-now b { display: block; font: 700 30px/1.1 var(--display); }
+  .ln-tuner-now small { display: block; font-size: 14px; font-weight: 600; margin: 4px 0 8px; }
+  .ln-tuner-bar { height: 16px; }
+  .ln-check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13.5px; }
+  .ln-rec-time { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: #ff8a80; }
+  .ln-meter.clip i { background: #ff5a4f; }
+  .ln-rec-meters { display: grid; gap: 8px; }
+  .ln-rec-meters[hidden] { display: none; }
+  .ln-chan { display: grid; grid-template-columns: 96px 1fr auto auto; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--ink-2); }
+  .ln-chan input[type=range] { width: 100%; }
+  .ln-chan.off { opacity: .45; }
+  /* De −48 a 0 dB: verde hasta −12, amarillo hasta −6, rojo al final. Lo que no suena queda tapado */
+  .ln-vu { --level: 0; --peak: 0; grid-column: 1 / -1; position: relative; height: 9px; border-radius: 2px; background: linear-gradient(90deg, #7cf29a 0 75%, #f2c12e 75% 87.5%, #ff5a4f 87.5%); overflow: hidden; }
+  .ln-vu i { position: absolute; top: 0; bottom: 0; right: 0; left: calc(var(--level) * 100%); background: rgba(26,29,34,.88); }
+  .ln-vu b { position: absolute; top: 0; bottom: 0; width: 2px; left: calc(var(--peak) * 100% - 1px); background: #fff; }
+  .ln-db { min-width: 62px; text-align: right; font-variant-numeric: tabular-nums; }
+  .ln-led { height: 20px; padding: 0 6px; font: 700 10px var(--ui); letter-spacing: .05em; color: var(--ink-3); background: #1a1d22; border: 1px solid var(--line-strong); border-radius: 3px; cursor: pointer; }
+  .ln-led.on { color: #fff; background: #d8382e; border-color: #ff5a4f; box-shadow: 0 0 8px #ff5a4f; }
+  .ln-rec-clip { max-width: 300px; font-size: 13px; font-weight: 600; color: #ff8a80; margin: 0; }
+  .ln-rec-clip:empty { display: none; }
+  .ln-rec-msg { max-width: 300px; font-size: 13px; color: var(--ink-2); margin: 0; }
+  .ln-rec-msg:empty { display: none; }
   .ln-time { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
   .ln-spacer { flex: 1; }
   .ln-panel { position: absolute; inset: 0; margin: auto; width: min(560px, calc(100vw - 32px)); height: fit-content; max-height: calc(100vh - 32px); overflow: auto; padding: 22px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r); }
@@ -272,7 +347,7 @@
   .psarc { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
   .psarc summary { cursor: pointer; font-weight: 600; font-size: 14px; }
   .psarc-fields { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; margin-top: 10px; }
-  .psarc-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .psarc-row { grid-template-columns: 48px minmax(0, 1fr) auto; }
   .lib-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--ink-2); }
   .lib-status:empty { display: none; }
   .lib-status.warn { color: var(--go); }
@@ -474,6 +549,14 @@
     </div>
     <p class="intro">Cada canción que cargas queda guardada con su audio y tus ajustes: desfase, arreglos, pistas silenciadas, volúmenes y el punto donde ibas.</p>
     <p class="hint" id="libEmpty">Todavía no hay ninguna. Sube un MIDI y aparecerá aquí.</p>
+    <div class="lib-tools" id="libTools" hidden>
+      <div><label class="f" for="libFilter">Buscar</label><input type="text" id="libFilter" placeholder="Título o artista" autocomplete="off"></div>
+      <div><label class="f" for="libSort">Ordenar por</label>
+        <select id="libSort">
+          <option value="recent">Recientes</option><option value="title">Título</option><option value="artist">Artista</option><option value="level">Dificultad</option><option value="score">Rendimiento</option>
+        </select>
+      </div>
+    </div>
     <div class="lib-list" id="libList"></div>
     <details class="psarc" id="psarcBox">
       <summary>Buscar en mis canciones de Rocksmith (.psarc)</summary>
@@ -767,8 +850,18 @@
     <div class="ln-note"><span>Afinación</span><div class="ln-tune" id="lnTune" data-state="idle"><i></i></div><small id="lnTuneText">—</small></div>
     <div class="ln-note" id="lnLoopInfo" hidden><span>Tramo</span><b id="lnLoopRange"></b><small id="lnLoopPass"></small></div>
   </div>
+  <div class="ln-cam-box" id="lnCamBox" hidden>
+    <button type="button" class="ln-cam-tab" id="lnCamTab" aria-expanded="true">Ocultar ▸</button>
+    <video class="ln-cam" id="lnCam" muted playsinline></video>
+  </div>
+  <div class="ln-lyrics" id="lnLyrics" aria-live="off" hidden><p class="ln-lyric-line" id="lnLyricNow"></p><p class="next" id="lnLyricNext"></p></div>
+  <aside class="ln-seq" id="lnSeq" aria-label="Notas en orden" hidden>
+    <div class="ln-seq-head"><span>Notas en orden <small id="lnSeqCount"></small></span><button type="button" class="btn mini" id="lnSeqClose" aria-label="Cerrar la lista de notas">×</button></div>
+    <ol id="lnSeqList"></ol>
+  </aside>
   <div class="ln-feedback" id="lnFeedback" aria-live="polite"></div>
   <div class="ln-controls" id="lnControls">
+    <canvas class="ln-tab-strip" id="lnTabCanvas" role="img" aria-label="Tablatura de lo que viene" hidden></canvas>
     <button type="button" id="lnPlay" class="btn play" aria-label="Reproducir"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path id="lnPlayIcon" d="M3 1.5v13l11-6.5z"/></svg></button>
     <button type="button" id="lnBack" class="btn mini" title="Atrás 5 segundos (←)">−5 s</button>
     <button type="button" id="lnRestart" class="btn mini" title="Empezar de nuevo (R)">Reiniciar</button>
@@ -786,6 +879,14 @@
     </label>
     <label title="La canción se detiene en cada nota hasta que la toques. Espacio salta la nota"><input type="checkbox" id="lnWait"> Espérame</label>
     <label title="En el sintetizador, deja de sonar la pista que estás tocando"><input type="checkbox" id="lnMute" checked> Sin mi instrumento</label>
+    <label title="Tablatura que corre de derecha a izquierda mientras tocas"><input type="checkbox" id="lnTabStripOn"> Tablatura abajo</label>
+    <label id="lnLyricsLabel" title="La letra arriba, para cantar mientras tocas" hidden><input type="checkbox" id="lnLyricsOn" checked> Letra</label>
+    <button type="button" id="lnSeqOn" class="btn mini" aria-pressed="false" title="Todas las notas de la canción en el orden en que se tocan">Notas en orden</button>
+    <label title="Tu cámara a pantalla completa, con solo lo necesario para tocar encima">Vista
+      <select id="lnViewMode">
+        <option value="game">Juego</option><option value="camGame">Cámara + juego</option><option value="camTab">Cámara + tablatura</option>
+      </select>
+    </label>
     <details class="ln-settings" id="lnSettings">
       <summary class="btn mini">Ajustes</summary>
       <div class="ln-settings-body">
@@ -799,6 +900,40 @@
         <label title="Si te marca tarde o temprano tocando a tiempo, compénsalo aquí">Latencia <input type="number" id="lnLatency" min="-300" max="300" step="5" value="0"> ms</label>
       </div>
     </details>
+    <details class="ln-settings" id="lnRecBox">
+      <summary class="btn mini">Grabar</summary>
+      <div class="ln-settings-body">
+        <div class="ln-rec-head">Grabar video <button type="button" id="lnRecHide" class="btn mini">Ocultar ▾</button></div>
+        <label>Cámara <select id="lnRecCamera"></select></label>
+        <label title="Elige la entrada de tu instrumento: la canción se agrega sola desde esta página">Audio <select id="lnRecAudio"></select></label>
+        <canvas class="ln-rec-wave" id="lnRecWave" width="280" height="64" role="img" aria-label="Onda del audio que entra" hidden></canvas>
+        <div class="ln-rec-meters" id="lnRecMeters" hidden>
+          <div class="ln-chan"><span>Tu instrumento</span><input type="range" id="lnRecInputVol" min="0" max="200" step="5" value="100" aria-label="Volumen de tu instrumento"><span class="ln-db" id="lnRecInputDb">−∞ dB</span><button type="button" class="ln-led" id="lnRecInputLed" title="Se prende si saturó. Clic para apagarla">CLIP</button><div class="ln-vu" id="lnRecInputVu"><i></i><b></b></div></div>
+          <div class="ln-chan" id="lnRecChanSong"><span>Canción</span><input type="range" id="lnRecSongVol" min="0" max="150" step="5" value="100" aria-label="Volumen de la canción"><span class="ln-db" id="lnRecSongDb">−∞ dB</span><button type="button" class="ln-led" id="lnRecSongLed" title="Se prende si saturó. Clic para apagarla">CLIP</button><div class="ln-vu" id="lnRecSongVu"><i></i><b></b></div></div>
+          <div class="ln-chan"><span>Mezcla final</span><span></span><span class="ln-db" id="lnRecMixDb">−∞ dB</span><button type="button" class="ln-led" id="lnRecMixLed" title="Se prende si saturó. Clic para apagarla">CLIP</button><div class="ln-vu" id="lnRecMixVu"><i></i><b></b></div></div>
+        </div>
+        <p class="ln-rec-clip" id="lnRecClip" role="status"></p>
+        <label>Formato
+          <select id="lnRecFormat">
+            <option value="horizontal">Horizontal · YouTube</option>
+            <option value="vertical">Vertical · Reels, TikTok, Shorts</option>
+          </select>
+        </label>
+        <label>Encima del video
+          <select id="lnRecOverlay">
+            <option value="none">Solo la cámara</option>
+            <option value="game">El juego</option>
+            <option value="tab">La tablatura</option>
+            <option value="both">El juego y la tablatura</option>
+          </select>
+        </label>
+        <label id="lnRecAlphaRow" title="Qué tanto se ve el juego sobre la cámara">Opacidad <input type="range" id="lnRecAlpha" min="10" max="100" step="5" value="60"></label>
+        <button type="button" id="lnRecToggle" class="btn mini">Encender cámara</button>
+        <button type="button" id="lnRecOff" class="btn mini" hidden>Apagar cámara</button>
+        <p class="ln-rec-msg" id="lnRecMsg" role="status"></p>
+      </div>
+    </details>
+    <span class="ln-rec-time" id="lnRecTime" hidden></span>
     <span class="ln-spacer"></span>
     <button type="button" id="lnClose" class="btn mini">Salir (Esc)</button>
   </div>
@@ -821,11 +956,24 @@
     <label class="f" for="lnMicStart">Entrada de audio</label>
     <select id="lnMicStart"><option value="">Micrófono predeterminado</option></select>
     <p class="hint">Sirve el micrófono o el cable de tu instrumento. Usa audífonos: si la canción se oye por los parlantes, el micrófono también la capta y puede contar notas que no tocaste.</p>
+    <label class="ln-check"><input type="checkbox" id="lnTuneFirst" checked> Pasar por el afinador antes de empezar</label>
     <p class="ln-msg" id="lnStartMsg" role="alert"></p>
     <div class="ln-actions">
       <button type="button" id="lnBegin" class="btn go">Empezar</button>
       <button type="button" id="lnNoMic" class="btn ghost">Solo ver, sin micrófono</button>
       <button type="button" id="lnStartClose" class="btn ghost">Volver</button>
+    </div>
+  </div>
+
+  <div class="ln-panel" id="lnTuner" hidden>
+    <h2>Afinador</h2>
+    <p class="hint">Toca cada cuerda al aire, una por una, hasta que quede en verde.</p>
+    <div class="ln-tuner-strings" id="lnTunerStrings"></div>
+    <div class="ln-tuner-now" aria-live="polite"><b id="lnTunerNote">—</b><small id="lnTunerText">Toca una cuerda al aire</small></div>
+    <div class="ln-tune ln-tuner-bar" id="lnTunerBar" data-state="idle"><i></i></div>
+    <div class="ln-actions">
+      <button type="button" id="lnTunerGo" class="btn go">Empezar la canción</button>
+      <button type="button" id="lnTunerBack" class="btn ghost">Volver</button>
     </div>
   </div>
 
@@ -849,6 +997,7 @@
 <script src="sampler.js" defer></script>
 <script src="pitch.js" defer></script>
 <script src="learn.js" defer></script>
+<script src="recorder.js" defer></script>
 <script src="score.js" defer></script>
 <script src="preview.js" defer></script>
 <script src="library.js" defer></script>

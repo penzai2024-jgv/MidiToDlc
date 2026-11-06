@@ -21,6 +21,7 @@
     <Compile Include="DlcBuilder.fs" />
     <Compile Include="AudioToMidi.fs" />
     <Compile Include="Library.fs" />
+    <Compile Include="Lyrics.fs" />
     <Compile Include="PsarcLibrary.fs" />
     <Compile Include="WebUi.fs" />
     <Compile Include="Program.fs" />

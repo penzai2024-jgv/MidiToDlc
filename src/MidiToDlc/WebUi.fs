@@ -273,6 +273,57 @@ let private download (ctx: HttpContext) : IResult =
         Results.NotFound()
 
 // Biblioteca
+/// Las pistas elegidas como arreglos ("archivo|pista"); si no hay ninguna, cuentan todas.
+let private chosenParts (settings: string) =
+    try
+        use doc = Text.Json.JsonDocument.Parse(settings)
+        match doc.RootElement.TryGetProperty "arrangements" with
+        | true, arrangements when arrangements.ValueKind = Text.Json.JsonValueKind.Object ->
+            [ for a in arrangements.EnumerateObject() do
+                  let on = match a.Value.TryGetProperty "on" with | true, v -> v.ValueKind = Text.Json.JsonValueKind.True | _ -> false
+                  match a.Value.TryGetProperty "part" with
+                  | true, p when on && p.ValueKind = Text.Json.JsonValueKind.String && p.GetString() <> "" -> yield p.GetString()
+                  | _ -> () ]
+            |> set
+        | _ -> Set.empty
+    with _ ->
+        Set.empty
+
+let private chordWindowMs = 30.0
+
+/// Golpes por segundo del arreglo más rápido (un acorde es un golpe): sirve para ordenar por dificultad.
+/// Se guarda junto con los arreglos de los que salió, y se vuelve a calcular si cambian.
+let private difficulty (song: Library.Song) =
+    let file = Path.Combine(Library.root, song.Id, "dificultad.txt")
+    let chosen = chosenParts song.Settings
+    let key = String.Join(",", chosen)
+    let stored =
+        try
+            match File.ReadAllLines file with
+            | [| value; parts |] when parts = key -> Some(Double.Parse(value, Globalization.CultureInfo.InvariantCulture))
+            | _ -> None
+        with _ -> None
+    match stored with
+    | Some value -> value
+    | None ->
+        let value =
+            try
+                song.MidiNames
+                |> Array.mapi (fun i _ -> i, Library.midiPath song i)
+                |> Array.collect (fun (i, path) ->
+                    match path with
+                    | Some p -> (MidiReader.load p).Parts |> List.toArray |> Array.map (fun part -> $"%d{i}|%s{part.Id}", part)
+                    | None -> [||])
+                |> Array.filter (fun (id, _) -> chosen.IsEmpty || chosen.Contains id)
+                |> Array.map (fun (_, part) ->
+                    let span = (part.Notes |> Array.maxBy (fun n -> n.EndMs)).EndMs - part.Notes[0].TimeMs
+                    let hits = part.Notes |> Array.distinctBy (fun n -> Math.Round(n.TimeMs / chordWindowMs)) |> Array.length
+                    if span <= 0.0 then 0.0 else float hits / (span / 1000.0))
+                |> Array.fold max 0.0
+            with _ -> 0.0
+        (try File.WriteAllLines(file, [| value.ToString("0.###", Globalization.CultureInfo.InvariantCulture); key |]) with _ -> ())
+        value
+
 let private songJson (song: Library.Song) =
     {| id = song.Id
        title = song.Title
@@ -281,7 +332,9 @@ let private songJson (song: Library.Song) =
        audioName = Option.toObj song.AudioName
        artName = Option.toObj song.ArtName
        settings = song.Settings
-       updatedAt = song.UpdatedAt |}
+       updatedAt = song.UpdatedAt
+       hasLyrics = (try Lyrics.hasLyrics song with _ -> false)
+       difficulty = difficulty song |}
 
 let private routeSong (ctx: HttpContext) =
     Library.tryFind (string ctx.Request.RouteValues["id"])
@@ -458,6 +511,11 @@ let private lookupArt (ctx: HttpContext) : Task<IResult> =
             return Results.BadRequest()
     }
 
+let private songLyrics (ctx: HttpContext) : IResult =
+    match routeSong ctx with
+    | Some song -> Results.Ok(Lyrics.load song)
+    | None -> Results.NotFound()
+
 let private deleteSong (ctx: HttpContext) : IResult =
     match routeSong ctx with
     | Some song ->
@@ -489,7 +547,19 @@ let private psarcSearch (ctx: HttpContext) : IResult =
                    year = e.Year
                    arrangements = e.Arrangements
                    seconds = e.Seconds
-                   hasAudio = e.HasAudio |}) |}
+                   hasAudio = e.HasAudio
+                   hasLyrics = e.HasLyrics |}) |}
+
+/// Miniatura de una canción de la búsqueda; solo de las que están en el índice.
+let private psarcArt (ctx: HttpContext) : IResult =
+    match PsarcLibrary.tryFindEntry (string ctx.Request.Query["path"]) (string ctx.Request.Query["key"]) with
+    | Some entry ->
+        match PsarcLibrary.thumbnail entry with
+        | Some bytes ->
+            ctx.Response.Headers.CacheControl <- "max-age=86400"
+            Results.Bytes(bytes, "image/jpeg")
+        | None -> Results.NotFound()
+    | None -> Results.NotFound()
 
 /// Solo abre lo que salió en la búsqueda: la ruta no puede apuntar a otra parte.
 let private psarcOpen (ctx: HttpContext) : Task<IResult> =
@@ -508,7 +578,24 @@ let private psarcOpen (ctx: HttpContext) : Task<IResult> =
                 return Results.BadRequest {| error = String.Join(" ", errorMessages e |> List.distinct) |}
     }
 
+let private openInBrowser (url: string) =
+    try Diagnostics.Process.Start(Diagnostics.ProcessStartInfo(url, UseShellExecute = true)) |> ignore
+    with _ -> ()
+
+/// Si ya hay un MidiToDlc abierto en ese puerto, abrirlo otra vez solo muestra la página: no se puede usar el mismo puerto dos veces.
+let private alreadyRunning (url: string) =
+    try
+        use client = new Net.Http.HttpClient(Timeout = TimeSpan.FromSeconds 2.0)
+        client.GetAsync($"%s{url}/api/status").GetAwaiter().GetResult().IsSuccessStatusCode
+    with _ ->
+        false
+
 let run (port: int) (openBrowser: bool) =
+  let url = $"http://localhost:%d{port}"
+  if alreadyRunning url then
+    printfn "MidiToDlc ya estaba abierto: se abre la página %s." url
+    if openBrowser then openInBrowser url
+  else
     let builder = WebApplication.CreateBuilder(WebApplicationOptions(ContentRootPath = AppContext.BaseDirectory))
     builder.Logging.SetMinimumLevel(LogLevel.Warning) |> ignore
     builder.WebHost.UseUrls($"http://localhost:%d{port}") |> ignore
@@ -542,6 +629,8 @@ let run (port: int) (openBrowser: bool) =
     app.MapGet("/api/lookup/art", Func<HttpContext, Task<IResult>>(lookupArt)) |> ignore
     app.MapDelete("/api/songs/{id}", Func<HttpContext, IResult>(deleteSong)) |> ignore
     app.MapGet("/api/psarc", Func<HttpContext, IResult>(psarcSearch)) |> ignore
+    app.MapGet("/api/psarc/art", Func<HttpContext, IResult>(psarcArt)) |> ignore
+    app.MapGet("/api/songs/{id}/lyrics", Func<HttpContext, IResult>(songLyrics)) |> ignore
     app.MapPost("/api/psarc/open", Func<HttpContext, Task<IResult>>(psarcOpen)) |> ignore
 
     let url = $"http://localhost:%d{port}"
