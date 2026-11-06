@@ -23,6 +23,7 @@
     <Compile Include="Library.fs" />
     <Compile Include="Lyrics.fs" />
     <Compile Include="PsarcLibrary.fs" />
+    <Compile Include="PhoneVideo.fs" />
     <Compile Include="WebUi.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>

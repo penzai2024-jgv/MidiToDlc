@@ -2,6 +2,10 @@
 window.Recorder = (() => {
   const $ = (id) => document.getElementById(id);
   const SYSTEM_AUDIO = "system";
+  const PHONE = "phone";       // la cámara es el celular: aquí solo se graba la capa del juego
+  const LAYER_TYPES = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus"];   // con transparencia
+  const LAYER_AUDIO_BITS = 128000;   // el sonido de la capa solo sirve para alinear
+  const POLL_MS = 1000;
   const MP4_TYPES = ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc1.4D0028,mp4a.40.2", "video/mp4"];
   const MP4_FALLBACK = "video/mp4;codecs=avc1.4D0028,mp4a.40.2";
   const VIDEO_BITS = 14000000;  // 1080p con movimiento: por debajo de ~12 Mbps se ven bloques
@@ -34,11 +38,16 @@ window.Recorder = (() => {
   let startedAt = 0;
   let videoTrack = null;       // la pista del lienzo: se le pide un cuadro cada vez que la cámara entrega uno
   let camFrameId = 0;
+  let phone = null;            // { song, out }: la canción que se graba con la capa para alinearla
+  let layerId = "";            // la última capa grabada, ya guardada en el programa
+  let layerDrawn = false;      // si en la capa salió algo (juego, tablatura o letra)
   let lastFrameAt = 0;         // cuándo se le pasó el último cuadro al video
 
   const say = (text) => { $("lnRecMsg").textContent = text; };
   const mp4Type = () => MP4_TYPES.find(t => window.MediaRecorder?.isTypeSupported(t));
-  const isOn = () => Boolean(camera);
+  const isOn = () => Boolean(camera || phone);
+  const phoneMode = () => $("lnRecCamera").value === PHONE;
+  const layerType = () => LAYER_TYPES.find(t => window.MediaRecorder?.isTypeSupported(t));
   const isRecording = () => recorder?.state === "recording";
   const overlay = () => $("lnRecOverlay").value;
   const withGame = () => overlay() === "game" || overlay() === "both";
@@ -54,7 +63,7 @@ window.Recorder = (() => {
       box.replaceChildren(...found, ...extra);
       if ([...box.options].some(o => o.value === selected)) box.value = selected;
     };
-    fill($("lnRecCamera"), "videoinput", "Cámara");
+    fill($("lnRecCamera"), "videoinput", "Cámara", [new Option("Celular: grabas con su cámara y luego lo importas", PHONE)]);
     fill($("lnRecAudio"), "audioinput", "Entrada", [new Option("Lo que suena en el PC", SYSTEM_AUDIO)]);
   }
 
@@ -224,15 +233,18 @@ window.Recorder = (() => {
   /* La cámara llena el cuadro; el juego cabe entero encima, y la tablatura va abajo a todo lo ancho */
   function drawComposite() {
     const video = $("lnCam");
-    if (!composite || !video.videoWidth) return;
+    if (!composite || (!phone && !video.videoWidth)) return;
     const g = composite.getContext("2d");
     g.imageSmoothingEnabled = true;
     g.imageSmoothingQuality = "high";
     const W = composite.width, H = composite.height;
-    const scale = Math.max(W / video.videoWidth, H / video.videoHeight);
-    const w = video.videoWidth * scale, h = video.videoHeight * scale;
     g.globalAlpha = 1;
-    g.drawImage(video, (W - w) / 2, (H - h) / 2, w, h);
+    if (phone) g.clearRect(0, 0, W, H);
+    else {
+      const scale = Math.max(W / video.videoWidth, H / video.videoHeight);
+      const w = video.videoWidth * scale, h = video.videoHeight * scale;
+      g.drawImage(video, (W - w) / 2, (H - h) / 2, w, h);
+    }
     const alpha = Number($("lnRecAlpha").value) / 100;
     const strip = $("lnTabCanvas");
     let bottom = H;
@@ -244,14 +256,16 @@ window.Recorder = (() => {
       g.globalAlpha = alpha;
       g.drawImage(strip, 0, H - stripH, W, stripH);
       bottom = H - stripH;
+      layerDrawn = true;
     }
     const game = $("lnCanvas");
     if (withGame() && game.width) {
       const fitScale = Math.min(W / game.width, bottom / game.height);
       const gw = game.width * fitScale, gh = game.height * fitScale;
       // Con la cámara de fondo, el juego ya la trae: se pone entero
-      g.globalAlpha = window.Learn.cameraBehind() ? 1 : alpha;
+      g.globalAlpha = window.Learn.cameraBehind() && !phone ? 1 : alpha;
       g.drawImage(game, (W - gw) / 2, bottom - gh, gw, gh);
+      layerDrawn = true;
     }
     g.globalAlpha = 1;
     if (withLyrics()) drawLyrics(g, W);
@@ -262,6 +276,7 @@ window.Recorder = (() => {
     if ($("lnLyrics").hidden) return;
     const size = Math.round(W * LYRIC_SIZE);
     const line = (spans, y, px, weight, colorOf) => {
+      if (spans.some(s => s.textContent.trim())) layerDrawn = true;
       g.font = `${weight} ${px}px ${getComputedStyle(document.documentElement).getPropertyValue("--display").trim() || "sans-serif"}`;
       const widths = spans.map(s => g.measureText(s.textContent).width);
       let x = (W - widths.reduce((a, b) => a + b, 0)) / 2;
@@ -308,6 +323,9 @@ window.Recorder = (() => {
 
   /* La tablatura solo se puede poner en el video si se está viendo */
   function syncOverlayUi() {
+    const cameraOnly = $("lnRecOverlay").querySelector('option[value="none"]');
+    cameraOnly.hidden = cameraOnly.disabled = phoneMode();
+    if (phoneMode() && overlay() === "none") $("lnRecOverlay").value = "tab";
     if (withTab()) window.Learn.showTabStrip(true);
     $("lnRecAlphaRow").hidden = overlay() === "none";
   }
@@ -318,7 +336,7 @@ window.Recorder = (() => {
     const cam = $("lnCam");
     if (isVertical && cam.videoWidth && cam.videoHeight < 1440) say("La cámara da " + cam.videoHeight + "p: en vertical el video se agranda y pierde nitidez.");
     $("lnCam").classList.toggle("vertical", isVertical);
-    if (!isVertical && overlay() === "none" && !withLyrics()) { composite = null; return; }
+    if (!phone && !isVertical && overlay() === "none" && !withLyrics()) { composite = null; return; }
     const size = isVertical ? VERTICAL : HORIZONTAL;
     composite = document.createElement("canvas");
     composite.width = size.w;
@@ -327,13 +345,17 @@ window.Recorder = (() => {
 
   function render() {
     const on = isOn(), recording = isRecording();
-    $("lnRecToggle").textContent = !on ? "Encender cámara" : recording ? "Detener y guardar" : "Grabar";
+    $("lnRecToggle").textContent = !on ? (phoneMode() ? "Preparar" : "Encender cámara") : recording ? (phone ? "Detener" : "Detener y guardar") : "Grabar";
     $("lnRecOff").hidden = !on || recording;
-    $("lnCamBox").hidden = !on;
-    $("lnRecMeters").hidden = !on;
-    $("lnRecWave").hidden = !on;
+    $("lnRecOff").textContent = phone ? "Salir del modo celular" : "Apagar cámara";
+    $("lnCamBox").hidden = !on || Boolean(phone);
+    $("lnRecMeters").hidden = !on || Boolean(phone);
+    $("lnRecWave").hidden = !on || Boolean(phone);
+    $("lnRecSyncRow").hidden = phoneMode();
+    $("lnRecImportLabel").hidden = !phoneMode() || !layerId || recording;
     $("lnRecTime").hidden = !recording;
-    ["lnRecCamera", "lnRecAudio", "lnRecFormat", "lnRecOverlay", "lnRecLyrics"].forEach(id => { $(id).disabled = recording; });
+    ["lnRecCamera", "lnRecFormat", "lnRecOverlay", "lnRecLyrics"].forEach(id => { $(id).disabled = recording; });
+    $("lnRecAudio").disabled = recording || phoneMode();   // con el celular, el sonido lo graba él
   }
 
   function releaseStreams() {
@@ -347,12 +369,18 @@ window.Recorder = (() => {
       mix.out.stream.getTracks().forEach(t => t.stop());
     }
     mix = null;
+    if (phone) {
+      phone.song.disconnect(phone.out);
+      phone.out.stream.getTracks().forEach(t => t.stop());
+    }
+    phone = null;
     $("lnRecClip").textContent = "";
     $("lnCam").srcObject = null;
   }
 
   function turnOff() {
     window.Learn.cameraOff();
+    window.Learn.setTransparent(false);
     cancelAnimationFrame(frameId);
     if (camFrameId) $("lnCam").cancelVideoFrameCallback?.(camFrameId);
     camFrameId = 0;
@@ -368,7 +396,24 @@ window.Recorder = (() => {
     return e.message;
   }
 
+  /* Con el celular: aquí se graba solo el juego, sin fondo, y la canción para saber después dónde va */
+  function turnOnPhone() {
+    if (!layerType()) { say("Este navegador no graba con transparencia. Actualiza Chrome e intenta de nuevo."); return; }
+    const preview = window.Preview.learn;
+    const ctx = preview.audioContext();
+    const song = preview.songOutput();
+    const out = ctx.createMediaStreamDestination();
+    song.connect(out);
+    phone = { song, out };
+    layerDrawn = false;
+    window.Learn.setTransparent(true);
+    applyFormat();
+    frame();
+    say("1. Conecta la salida de tu interfaz al micrófono del celular y ponlo a grabar. 2. Pulsa Grabar aquí y toca. 3. Al terminar detén los dos e importa el video del celular.");
+  }
+
   async function turnOn() {
+    if (phoneMode()) { turnOnPhone(); render(); return; }
     if (!mp4Type()) { say("Este navegador no graba en MP4. Actualiza Chrome e intenta de nuevo."); return; }
     say("");
     try {
@@ -412,7 +457,62 @@ window.Recorder = (() => {
     say(`Video guardado en tu carpeta de descargas: ${link.download}`);
   }
 
+  /* La capa se guarda en el programa; el video final sale al importar el del celular */
+  async function keepLayer(chunks, type) {
+    if (!layerDrawn) {
+      say("La capa quedó vacía: no se veía el juego, la tablatura ni la letra. Revisa Encima del video y que la tablatura esté abierta, y graba de nuevo.");
+      render();
+      return;
+    }
+    say("Guardando la capa del juego…");
+    try {
+      const reply = await fetch("/api/video/upload?ext=.webm", { method: "POST", body: new Blob(chunks, { type }) });
+      layerId = (await reply.json()).id;
+      say("Listo. Detén la grabación del celular, pasa el video a este PC y pulsa Importar video del celular.");
+    } catch {
+      say("No pude guardar la capa del juego. Graba de nuevo.");
+    }
+    render();
+  }
+
+  const pause = (ms) => new Promise(done => setTimeout(done, ms));
+
+  async function importPhone(file) {
+    $("lnRecImport").value = "";
+    if (!file || !layerId) return;
+    const ext = (file.name.match(/\.[A-Za-z0-9]{2,5}$/) || [".mp4"])[0];
+    $("lnRecImportLabel").hidden = true;
+    say("Copiando el video del celular…");
+    try {
+      const uploaded = await (await fetch(`/api/video/upload?ext=${encodeURIComponent(ext)}`, { method: "POST", body: file })).json();
+      const name = fileName().replace(/\.mp4$/, "") + " (celular)";
+      const started = await (await fetch("/api/video/merge", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ layer: layerId, phone: uploaded.id, name }),
+      })).json();
+      if (started.error) throw new Error(started.error);
+      for (;;) {
+        await pause(POLL_MS);
+        const job = await (await fetch(`/api/video/merge/${started.job}`)).json();
+        if (job.state === "error") throw new Error(job.error);
+        if (job.state === "done") {
+          const clipped = job.clipped >= 0.001
+            ? ` Ojo: el sonido llegó saturado al celular (${(job.clipped * 100).toFixed(1)} % del tiempo al máximo). Baja el volumen de la salida que va al celular o usa un cable atenuador.`
+            : "";
+          say(`Video listo en Descargas: ${job.file} (el celular empezó a grabar ${Math.abs(job.offset).toFixed(2)} s ${job.offset >= 0 ? "antes" : "después"} que el juego).${clipped}`);
+          fetch(`/api/video/merge/${started.job}/reveal`, { method: "POST" }).catch(() => {});
+          break;
+        }
+        say(job.state === "aligning" ? "Buscando dónde va la canción en el video del celular…" : `Mezclando el juego con el video… ${Math.round(job.progress * 100)} %`);
+      }
+    } catch (e) {
+      say(e.message || "No se pudo mezclar el video.");
+    }
+    render();
+  }
+
   function start() {
+    if (phone) { startLayer(); return; }
     const type = mp4Type();
     const fromCanvas = Boolean(composite);
     // Con 0, el lienzo solo entrega un cuadro cuando se le pide (al llegar uno de la cámara)
@@ -436,6 +536,26 @@ window.Recorder = (() => {
     recorder.start(CHUNK_MS);
     startedAt = performance.now();
     say("");
+  }
+
+  function startLayer() {
+    const type = layerType();
+    layerDrawn = false;
+    const video = composite.captureStream(0).getVideoTracks();
+    videoTrack = video[0];
+    const stream = new MediaStream([...video, ...phone.out.stream.getAudioTracks()]);
+    const chunks = [];
+    recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: VIDEO_BITS, audioBitsPerSecond: LAYER_AUDIO_BITS });
+    recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    recorder.onstop = () => {
+      video.forEach(t => t.stop());
+      videoTrack = null;
+      keepLayer(chunks, type);
+    };
+    recorder.onerror = () => { if (isRecording()) recorder.stop(); };
+    recorder.start(CHUNK_MS);
+    startedAt = performance.now();
+    say("Grabando el juego. Toca con el celular grabando.");
   }
 
   function stop() {
@@ -470,7 +590,8 @@ window.Recorder = (() => {
       $("lnCamTab").textContent = hidden ? "◂ Cámara" : "Ocultar ▸";
       $("lnCamTab").setAttribute("aria-expanded", String(!hidden));
     });
-    $("lnRecCamera").addEventListener("change", () => { loadSync(); restart(); });
+    $("lnRecCamera").addEventListener("change", () => { loadSync(); syncOverlayUi(); restart(); render(); });
+    $("lnRecImport").addEventListener("change", () => importPhone($("lnRecImport").files[0]));
     $("lnRecSync").addEventListener("input", saveSync);
     // Si se cambia de pestaña o se minimiza, el navegador deja de dibujar y el video se congela
     document.addEventListener("visibilitychange", () => {

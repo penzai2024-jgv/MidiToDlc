@@ -590,6 +590,32 @@ let private alreadyRunning (url: string) =
     with _ ->
         false
 
+// Video del celular
+let private videoUpload (ctx: HttpContext) : Task<IResult> =
+    task {
+        let! name = PhoneVideo.save ctx.Request.Body (string ctx.Request.Query["ext"])
+        return Results.Ok {| id = name |}
+    }
+
+let private videoMerge (ctx: HttpContext) : Task<IResult> =
+    task {
+        use! doc = Text.Json.JsonDocument.ParseAsync ctx.Request.Body
+        let text (key: string) = match doc.RootElement.TryGetProperty key with | true, v -> v.GetString() | _ -> ""
+        try
+            return Results.Ok {| job = PhoneVideo.start (text "layer") (text "phone") (text "name") |}
+        with e ->
+            return Results.Ok {| error = e.Message |}
+    }
+
+let private videoJob (ctx: HttpContext) : IResult =
+    match PhoneVideo.job (string ctx.Request.RouteValues["id"]) with
+    | Some j ->
+        Results.Ok {| state = j.State; progress = j.Progress; offset = j.OffsetS; file = Path.GetFileName j.File; error = j.Error; clipped = j.Clipped |}
+    | None -> Results.NotFound()
+
+let private videoReveal (ctx: HttpContext) : IResult =
+    if PhoneVideo.reveal (string ctx.Request.RouteValues["id"]) then Results.Ok() else Results.NotFound()
+
 let run (port: int) (openBrowser: bool) =
   let url = $"http://localhost:%d{port}"
   if alreadyRunning url then
@@ -632,6 +658,10 @@ let run (port: int) (openBrowser: bool) =
     app.MapGet("/api/psarc/art", Func<HttpContext, IResult>(psarcArt)) |> ignore
     app.MapGet("/api/songs/{id}/lyrics", Func<HttpContext, IResult>(songLyrics)) |> ignore
     app.MapPost("/api/psarc/open", Func<HttpContext, Task<IResult>>(psarcOpen)) |> ignore
+    app.MapPost("/api/video/upload", Func<HttpContext, Task<IResult>>(videoUpload)) |> ignore
+    app.MapPost("/api/video/merge", Func<HttpContext, Task<IResult>>(videoMerge)) |> ignore
+    app.MapGet("/api/video/merge/{id}", Func<HttpContext, IResult>(videoJob)) |> ignore
+    app.MapPost("/api/video/merge/{id}/reveal", Func<HttpContext, IResult>(videoReveal)) |> ignore
 
     let url = $"http://localhost:%d{port}"
     printfn "MidiToDlc abierto en %s  (cierra esta ventana para salir)" url

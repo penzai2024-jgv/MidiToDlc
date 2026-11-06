@@ -308,6 +308,8 @@
   .ln-chan { display: grid; grid-template-columns: 96px 1fr auto auto; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--ink-2); }
   .ln-chan input[type=range] { width: 100%; }
   .ln-chan.off { opacity: .45; }
+  .ln-rec-import { cursor: pointer; justify-content: center; }
+  .ln-rec-import[hidden], #lnRecSyncRow[hidden] { display: none; }
   /* De −48 a 0 dB: verde hasta −12, amarillo hasta −6, rojo al final. Lo que no suena queda tapado */
   .ln-vu { --level: 0; --peak: 0; grid-column: 1 / -1; position: relative; height: 9px; border-radius: 2px; background: linear-gradient(90deg, #7cf29a 0 75%, #f2c12e 75% 87.5%, #ff5a4f 87.5%); overflow: hidden; }
   .ln-vu i { position: absolute; top: 0; bottom: 0; right: 0; left: calc(var(--level) * 100%); background: rgba(26,29,34,.88); }
@@ -928,10 +930,11 @@
           </select>
         </label>
         <label title="Si la canción trae letra y la tienes activada, también sale en el video"><span>Letra en el video</span><input type="checkbox" id="lnRecLyrics" checked></label>
-        <label title="La cámara entrega la imagen tarde. Si en el video el sonido llega antes que el golpe, sube este valor. Se guarda para cada cámara"><span>Sincronía cámara <small id="lnRecSyncText">100 ms</small></span><input type="range" id="lnRecSync" min="0" max="400" step="10" value="100" aria-label="Retraso del audio para ir con la imagen, en milisegundos"></label>
+        <label id="lnRecSyncRow" title="La cámara entrega la imagen tarde. Si en el video el sonido llega antes que el golpe, sube este valor. Se guarda para cada cámara"><span>Sincronía cámara <small id="lnRecSyncText">100 ms</small></span><input type="range" id="lnRecSync" min="0" max="400" step="10" value="100" aria-label="Retraso del audio para ir con la imagen, en milisegundos"></label>
         <label id="lnRecAlphaRow" title="Qué tanto se ve el juego sobre la cámara">Opacidad <input type="range" id="lnRecAlpha" min="10" max="100" step="5" value="60"></label>
         <button type="button" id="lnRecToggle" class="btn mini">Encender cámara</button>
         <button type="button" id="lnRecOff" class="btn mini" hidden>Apagar cámara</button>
+        <label class="btn mini ln-rec-import" id="lnRecImportLabel" hidden title="El video que grabó el celular: se alinea solo con la canción y se le pone el juego encima">Importar video del celular<input type="file" id="lnRecImport" accept="video/*" hidden></label>
         <p class="ln-rec-msg" id="lnRecMsg" role="status"></p>
       </div>
     </details>

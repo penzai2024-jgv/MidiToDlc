@@ -110,6 +110,7 @@ window.Learn = (() => {
   let loop = null;             // { from, to, pass, last }: el tramo que se repite
   let waiting = null;          // la nota en la que la canción se detuvo a esperar
   let drag = null;
+  let transparent = false;     // sin fondo: el juego queda como capa para ponerlo sobre el video del celular
   let viewMode = "game";       // "game", "camGame" (cámara con las notas encima) o "camTab" (cámara con la tablatura)
   let stripBefore = null;      // cómo estaba la tablatura antes de pasar a cámara + tablatura
   const cameraBehind = () => viewMode !== "game";
@@ -302,7 +303,8 @@ window.Learn = (() => {
 
   /* Con la cámara no hay cielo ni piso: solo las líneas de los trastes, las notas y el mástil */
   function drawBackground(g, view) {
-    const camera = cameraBehind() && drawCamera(g, view);
+    if (transparent) g.clearRect(0, 0, view.W, view.H);
+    const camera = transparent || (cameraBehind() && drawCamera(g, view));
     if (!camera) {
       const sky = g.createLinearGradient(0, 0, 0, view.H);
       sky.addColorStop(0, "#071318"); sky.addColorStop(0.45, "#0a1f26"); sky.addColorStop(1, "#050709");
@@ -1644,6 +1646,7 @@ window.Learn = (() => {
     showTabStrip,
     cameraBehind,
     cameraOff: () => setView("game"),
+    setTransparent: (on) => { transparent = on; },
     getState: () => ({ best, tab: lastTabKey, records, history, adaptive, level: levelChoice, last: lastRuns }),
     setState: (state) => {
       best = state?.best || {};
