@@ -101,9 +101,14 @@ window.Preview = (() => {
   function ensureContext() {
     if (ctx) return;
     ctx = new (window.AudioContext || window.webkitAudioContext)();
+    // El compresor del navegador viene ajustado para comprimir desde −24 dB: aplastaba la canción.
+    // Así solo actúa sobre los picos que se pasarían de 0 dB.
     const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -2; limiter.knee.value = 0; limiter.ratio.value = 20;
+    limiter.attack.value = 0.002; limiter.release.value = 0.08;
     limiter.connect(ctx.destination);
-    master = limiter;
+    master = ctx.createGain();   // la suma sin procesar: es lo que toma la grabación
+    master.connect(limiter);
     audioGain = ctx.createGain(); audioGain.connect(master);
     notesGain = ctx.createGain(); notesGain.connect(master);
     clickGain = ctx.createGain(); clickGain.gain.value = 0.5; clickGain.connect(master);

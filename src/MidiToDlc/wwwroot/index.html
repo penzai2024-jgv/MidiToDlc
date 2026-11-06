@@ -910,7 +910,7 @@
         <div class="ln-rec-meters" id="lnRecMeters" hidden>
           <div class="ln-chan"><span>Tu instrumento</span><input type="range" id="lnRecInputVol" min="0" max="200" step="5" value="100" aria-label="Volumen de tu instrumento"><span class="ln-db" id="lnRecInputDb">−∞ dB</span><button type="button" class="ln-led" id="lnRecInputLed" title="Se prende si saturó. Clic para apagarla">CLIP</button><div class="ln-vu" id="lnRecInputVu"><i></i><b></b></div></div>
           <div class="ln-chan" id="lnRecChanSong"><span>Canción</span><input type="range" id="lnRecSongVol" min="0" max="150" step="5" value="100" aria-label="Volumen de la canción"><span class="ln-db" id="lnRecSongDb">−∞ dB</span><button type="button" class="ln-led" id="lnRecSongLed" title="Se prende si saturó. Clic para apagarla">CLIP</button><div class="ln-vu" id="lnRecSongVu"><i></i><b></b></div></div>
-          <div class="ln-chan"><span>Mezcla final</span><span></span><span class="ln-db" id="lnRecMixDb">−∞ dB</span><button type="button" class="ln-led" id="lnRecMixLed" title="Se prende si saturó. Clic para apagarla">CLIP</button><div class="ln-vu" id="lnRecMixVu"><i></i><b></b></div></div>
+          <div class="ln-chan" title="Cuánto se baja todo antes de grabar, para dejar margen. Lo que marca este medidor es lo que queda en el video"><span>Mezcla final <small id="lnRecMixVolText">−6 dB</small></span><input type="range" id="lnRecMixVol" min="-18" max="0" step="1" value="-6" aria-label="Ganancia de la mezcla final, en dB"><span class="ln-db" id="lnRecMixDb">−∞ dB</span><button type="button" class="ln-led" id="lnRecMixLed" title="Se prende si saturó. Clic para apagarla">CLIP</button><div class="ln-vu" id="lnRecMixVu"><i></i><b></b></div></div>
         </div>
         <p class="ln-rec-clip" id="lnRecClip" role="status"></p>
         <label>Formato
@@ -927,6 +927,8 @@
             <option value="both">El juego y la tablatura</option>
           </select>
         </label>
+        <label title="Si la canción trae letra y la tienes activada, también sale en el video"><span>Letra en el video</span><input type="checkbox" id="lnRecLyrics" checked></label>
+        <label title="La cámara entrega la imagen tarde. Si en el video el sonido llega antes que el golpe, sube este valor. Se guarda para cada cámara"><span>Sincronía cámara <small id="lnRecSyncText">100 ms</small></span><input type="range" id="lnRecSync" min="0" max="400" step="10" value="100" aria-label="Retraso del audio para ir con la imagen, en milisegundos"></label>
         <label id="lnRecAlphaRow" title="Qué tanto se ve el juego sobre la cámara">Opacidad <input type="range" id="lnRecAlpha" min="10" max="100" step="5" value="60"></label>
         <button type="button" id="lnRecToggle" class="btn mini">Encender cámara</button>
         <button type="button" id="lnRecOff" class="btn mini" hidden>Apagar cámara</button>

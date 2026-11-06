@@ -2,9 +2,12 @@
 window.Recorder = (() => {
   const $ = (id) => document.getElementById(id);
   const SYSTEM_AUDIO = "system";
-  const MP4_TYPES = ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4"];
-  const VIDEO_BITS = 8000000;
-  const AUDIO_BITS = 192000;
+  const MP4_TYPES = ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc1.4D0028,mp4a.40.2", "video/mp4"];
+  const MP4_FALLBACK = "video/mp4;codecs=avc1.4D0028,mp4a.40.2";
+  const VIDEO_BITS = 14000000;  // 1080p con movimiento: por debajo de ~12 Mbps se ven bloques
+  const AUDIO_BITS = 256000;
+  const SYNC_KEY = "midiToDlc.recSync.";   // + id de la cámara: cuánto se retrasa el audio para ir con su imagen
+  const DEFAULT_SYNC_MS = 100;  // lo típico que tarda una cámara USB en entregar el cuadro
   const FPS = 30;
   const HORIZONTAL = { w: 1920, h: 1080 };
   const VERTICAL = { w: 1080, h: 1920 };
@@ -14,6 +17,8 @@ window.Recorder = (() => {
   const CLIP_HOLD_MS = 2000;
   const MAX_DELAY_S = 1;
   const STRIP_SHADE = 0.55;
+  const SAFETY_START = 0.85;   // desde aquí el seguro redondea los picos en vez de cortarlos
+  const SAFETY_CEILING = 0.94; // y nunca pasa de aquí (−0,5 dB), con margen para el sobremuestreo
   const METER_FLOOR_DB = -48;  // lo que queda a la izquierda del medidor
   const PEAK_HOLD_MS = 1500;
   const CHANNELS = ["Input", "Song", "Mix"];
@@ -27,6 +32,9 @@ window.Recorder = (() => {
   let composite = null;        // lienzo donde se arma el video cuando hay recorte o algo encima
   let frameId = 0;
   let startedAt = 0;
+  let videoTrack = null;       // la pista del lienzo: se le pide un cuadro cada vez que la cámara entrega uno
+  let camFrameId = 0;
+  let lastFrameAt = 0;         // cuándo se le pasó el último cuadro al video
 
   const say = (text) => { $("lnRecMsg").textContent = text; };
   const mp4Type = () => MP4_TYPES.find(t => window.MediaRecorder?.isTypeSupported(t));
@@ -35,6 +43,8 @@ window.Recorder = (() => {
   const overlay = () => $("lnRecOverlay").value;
   const withGame = () => overlay() === "game" || overlay() === "both";
   const withTab = () => overlay() === "tab" || overlay() === "both";
+  const withLyrics = () => $("lnRecLyrics").checked;
+  const LYRIC_SIZE = 0.034, LYRIC_TOP = 0.03;   // en proporción al ancho del video
 
   async function fillDevices() {
     const devices = await navigator.mediaDevices.enumerateDevices();
@@ -74,39 +84,81 @@ window.Recorder = (() => {
     inputGain.channelCountMode = "explicit";
     const songGain = ctx.createGain();
     const delay = ctx.createDelay(MAX_DELAY_S);
-    const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -1; limiter.knee.value = 0; limiter.ratio.value = 20;
-    limiter.attack.value = 0.003; limiter.release.value = 0.1;
+    // Sin compresor: una canción masterizada ya llega cerca de 0 dB, y sumarle el instrumento la pasaba.
+    // Se baja la mezcla completa (Mezcla final) y un seguro suave redondea solo lo que aún se pase.
+    const trim = ctx.createGain();
+    const safety = ctx.createWaveShaper();
+    safety.curve = softClipCurve();
+    safety.oversample = "4x";
     const out = ctx.createMediaStreamDestination();
     // La suma pasa por un nodo propio para medirla antes del limitador: ahí se ve si la mezcla satura
     const bus = ctx.createGain();
+    // La cámara entrega cada cuadro con retraso; el audio se retrasa lo mismo para que el golpe y el sonido coincidan
+    const sync = ctx.createDelay(MAX_DELAY_S);
     const raw = ctx.createAnalyser(), level = ctx.createAnalyser(), songLevel = ctx.createAnalyser(), mixLevel = ctx.createAnalyser();
     input.connect(raw); input.connect(inputGain);
     inputGain.connect(level); inputGain.connect(bus);
     const song = $("lnRecAudio").value === SYSTEM_AUDIO ? null : preview.songOutput();
     if (song) {
-      const inputLatency = audio.getAudioTracks()[0]?.getSettings().latency || 0;
-      delay.delayTime.value = Math.min(MAX_DELAY_S, (ctx.outputLatency || 0) + ctx.baseLatency + inputLatency);
       song.connect(songGain); songGain.connect(songLevel); songGain.connect(delay); delay.connect(bus);
     }
-    bus.connect(mixLevel); bus.connect(limiter);
-    limiter.connect(out);
+    bus.connect(sync); sync.connect(trim);
+    trim.connect(mixLevel); trim.connect(safety);
+    safety.connect(out);
     mix = {
-      song, songGain, inputGain, raw, level, out,
+      song, songGain, inputGain, trim, sync, raw, level, out,
       meters: { Input: level, Song: songLevel, Mix: mixLevel },
-      nodes: [input, inputGain, songGain, delay, bus, limiter, raw, level, songLevel, mixLevel],
+      nodes: [input, inputGain, songGain, delay, bus, sync, trim, safety, raw, level, songLevel, mixLevel],
       samples: new Float32Array(raw.fftSize),
     };
     $("lnRecChanSong").classList.toggle("off", !song);
     CHANNELS.forEach(resetClip);
     applyVolumes();
-    ctx.resume().catch(() => {});
+    // Las latencias del contexto solo son reales cuando ya suena; y se suma el ajuste manual del micrófono
+    ctx.resume().catch(() => {}).then(() => {
+      if (!mix || !song) return;
+      const inputLatency = audio?.getAudioTracks()[0]?.getSettings().latency || 0;
+      const manual = (Number($("lnLatency")?.value) || 0) / 1000;
+      delay.delayTime.value = Math.max(0, Math.min(MAX_DELAY_S, (ctx.outputLatency || 0) + ctx.baseLatency + inputLatency + manual));
+    });
   }
 
+  const syncKey = () => SYNC_KEY + ($("lnRecCamera").value || "default");
+  function loadSync() {
+    let ms = DEFAULT_SYNC_MS;
+    try { const saved = localStorage.getItem(syncKey()); if (saved !== null) ms = Number(saved); } catch {}
+    $("lnRecSync").value = String(ms);
+    applySync();
+  }
+  function applySync() {
+    const ms = Number($("lnRecSync").value);
+    $("lnRecSyncText").textContent = `${ms} ms`;
+    if (mix) mix.sync.delayTime.value = ms / 1000;
+  }
+  function saveSync() {
+    applySync();
+    try { localStorage.setItem(syncKey(), $("lnRecSync").value); } catch {}
+  }
+
+  /* Lineal hasta SAFETY_START; de ahí al techo se curva suave, como una cinta, en vez de cortar en seco */
+  function softClipCurve() {
+    const n = 4096, curve = new Float32Array(n), room = SAFETY_CEILING - SAFETY_START;
+    for (let i = 0; i < n; i++) {
+      const x = i / (n - 1) * 2 - 1, a = Math.abs(x);
+      const y = a <= SAFETY_START ? a : SAFETY_START + room * Math.tanh((a - SAFETY_START) / room);
+      curve[i] = Math.sign(x) * y;
+    }
+    return curve;
+  }
+
+  const dbToGain = (db) => Math.pow(10, db / 20);
+
   function applyVolumes() {
+    $("lnRecMixVolText").textContent = `${$("lnRecMixVol").value} dB`;
     if (!mix) return;
     mix.inputGain.gain.value = Number($("lnRecInputVol").value) / 100;
     mix.songGain.gain.value = Number($("lnRecSongVol").value) / 100;
+    mix.trim.gain.value = dbToGain(Number($("lnRecMixVol").value));
   }
 
   function peak(analyser) {
@@ -158,10 +210,10 @@ window.Recorder = (() => {
   function showLevel() {
     const before = peak(mix.raw);
     const levels = Object.fromEntries(CHANNELS.map(name => [name, peak(mix.meters[name])]));
-    if (before >= CLIP) { clipAt = performance.now(); clipText = "Tu interfaz satura: baja la perilla de ganancia de esa entrada."; }
+    if (before >= CLIP) { clipAt = performance.now(); clipText = "La entrada ya llega al máximo antes de la app: baja la perilla de ganancia de la interfaz o el nivel de esa entrada en Windows (Configuración › Sonido › Entrada › Volumen)."; }
     else if (levels.Input >= CLIP) { clipAt = performance.now(); clipText = "Satura: baja el volumen de tu instrumento."; }
     else if (levels.Song >= CLIP) { clipAt = performance.now(); clipText = "Satura la canción: baja su volumen."; }
-    else if (levels.Mix >= CLIP) { clipAt = performance.now(); clipText = "Juntos saturan: baja un poco los dos. El video no se rompe, pero se aplasta."; }
+    else if (levels.Mix >= CLIP) { clipAt = performance.now(); clipText = "La mezcla se pasa de 0 dB: baja Mezcla final."; }
     CHANNELS.forEach(name => showMeter(name, levels[name]));
     const clipping = performance.now() - clipAt < CLIP_HOLD_MS;
     $("lnRecClip").textContent = clipping ? clipText : "";
@@ -174,6 +226,8 @@ window.Recorder = (() => {
     const video = $("lnCam");
     if (!composite || !video.videoWidth) return;
     const g = composite.getContext("2d");
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = "high";
     const W = composite.width, H = composite.height;
     const scale = Math.max(W / video.videoWidth, H / video.videoHeight);
     const w = video.videoWidth * scale, h = video.videoHeight * scale;
@@ -200,15 +254,54 @@ window.Recorder = (() => {
       g.drawImage(game, (W - gw) / 2, bottom - gh, gw, gh);
     }
     g.globalAlpha = 1;
+    if (withLyrics()) drawLyrics(g, W);
+  }
+
+  /* La letra arriba, como se ve en pantalla: lo ya cantado en morado y la línea siguiente más tenue */
+  function drawLyrics(g, W) {
+    if ($("lnLyrics").hidden) return;
+    const size = Math.round(W * LYRIC_SIZE);
+    const line = (spans, y, px, weight, colorOf) => {
+      g.font = `${weight} ${px}px ${getComputedStyle(document.documentElement).getPropertyValue("--display").trim() || "sans-serif"}`;
+      const widths = spans.map(s => g.measureText(s.textContent).width);
+      let x = (W - widths.reduce((a, b) => a + b, 0)) / 2;
+      g.textBaseline = "top"; g.lineJoin = "round";
+      g.lineWidth = Math.max(3, px * 0.16);
+      g.strokeStyle = "rgba(5,7,9,.9)";
+      spans.forEach((s, i) => {
+        g.strokeText(s.textContent, x, y);
+        g.fillStyle = colorOf(s);
+        g.fillText(s.textContent, x, y);
+        x += widths[i];
+      });
+    };
+    const top = Math.round(W * LYRIC_TOP);
+    line([...$("lnLyricNow").children], top, size, 700, s => s.classList.contains("sung") ? "#cfb6ff" : "#ffffff");
+    line([...$("lnLyricNext").children], top + size * 1.3, Math.round(size * 0.62), 600, () => "rgba(255,255,255,.6)");
   }
 
   function clock(seconds) {
     return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
   }
 
+  function pushFrame() {
+    drawComposite();
+    videoTrack?.requestFrame?.();
+    lastFrameAt = performance.now();
+  }
+
+  /* Cada cuadro del video sale cuando la cámara entrega uno, no cuando refresca la pantalla: sin saltos */
+  function onCameraFrame() {
+    camFrameId = $("lnCam").requestVideoFrameCallback(onCameraFrame);
+    pushFrame();
+  }
+
+  const followsCamera = () => Boolean($("lnCam").requestVideoFrameCallback);
+
   function frame() {
     frameId = requestAnimationFrame(frame);
-    drawComposite();
+    // Si la cámara no avisa (su recuadro está oculto, por ejemplo), se toma un cuadro al ritmo del video
+    if (performance.now() - lastFrameAt >= 1000 / FPS - 2) pushFrame();
     if (mix) showLevel();
     if (isRecording()) $("lnRecTime").textContent = `● ${clock((performance.now() - startedAt) / 1000)}`;
   }
@@ -222,8 +315,10 @@ window.Recorder = (() => {
   function applyFormat() {
     syncOverlayUi();
     const isVertical = $("lnRecFormat").value === "vertical";
+    const cam = $("lnCam");
+    if (isVertical && cam.videoWidth && cam.videoHeight < 1440) say("La cámara da " + cam.videoHeight + "p: en vertical el video se agranda y pierde nitidez.");
     $("lnCam").classList.toggle("vertical", isVertical);
-    if (!isVertical && overlay() === "none") { composite = null; return; }
+    if (!isVertical && overlay() === "none" && !withLyrics()) { composite = null; return; }
     const size = isVertical ? VERTICAL : HORIZONTAL;
     composite = document.createElement("canvas");
     composite.width = size.w;
@@ -238,7 +333,7 @@ window.Recorder = (() => {
     $("lnRecMeters").hidden = !on;
     $("lnRecWave").hidden = !on;
     $("lnRecTime").hidden = !recording;
-    ["lnRecCamera", "lnRecAudio", "lnRecFormat", "lnRecOverlay"].forEach(id => { $(id).disabled = recording; });
+    ["lnRecCamera", "lnRecAudio", "lnRecFormat", "lnRecOverlay", "lnRecLyrics"].forEach(id => { $(id).disabled = recording; });
   }
 
   function releaseStreams() {
@@ -259,6 +354,8 @@ window.Recorder = (() => {
   function turnOff() {
     window.Learn.cameraOff();
     cancelAnimationFrame(frameId);
+    if (camFrameId) $("lnCam").cancelVideoFrameCallback?.(camFrameId);
+    camFrameId = 0;
     releaseStreams();
     composite = null;
     render();
@@ -276,8 +373,10 @@ window.Recorder = (() => {
     say("");
     try {
       const device = $("lnRecCamera").value;
+      // En vertical se recorta el centro: se pide más resolución para no agrandar
+      const big = $("lnRecFormat").value === "vertical";
       camera = await navigator.mediaDevices.getUserMedia({
-        video: { deviceId: device ? { exact: device } : undefined, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: FPS } },
+        video: { deviceId: device ? { exact: device } : undefined, width: { ideal: big ? 3840 : 1920 }, height: { ideal: big ? 2160 : 1080 }, frameRate: { ideal: FPS } },
       });
       audio = await openAudio();
       camera.getTracks().concat(audio.getTracks()).forEach(track => {
@@ -288,7 +387,9 @@ window.Recorder = (() => {
       applyFormat();
       startMix();
       await fillDevices();
+      loadSync();
       frame();
+      if (followsCamera()) camFrameId = $("lnCam").requestVideoFrameCallback(onCameraFrame);
     } catch (e) {
       turnOff();
       say(deviceError(e));
@@ -314,17 +415,24 @@ window.Recorder = (() => {
   function start() {
     const type = mp4Type();
     const fromCanvas = Boolean(composite);
-    const video = fromCanvas ? composite.captureStream(FPS).getVideoTracks() : camera.getVideoTracks();
+    // Con 0, el lienzo solo entrega un cuadro cuando se le pide (al llegar uno de la cámara)
+    const video = fromCanvas ? composite.captureStream(followsCamera() ? 0 : FPS).getVideoTracks() : camera.getVideoTracks();
+    videoTrack = fromCanvas ? video[0] : null;
     const stream = new MediaStream([...video, ...mix.out.stream.getAudioTracks()]);
     const chunks = [];
-    recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: VIDEO_BITS, audioBitsPerSecond: AUDIO_BITS });
+    try {
+      recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: VIDEO_BITS, audioBitsPerSecond: AUDIO_BITS });
+    } catch {
+      recorder = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported(MP4_FALLBACK) ? MP4_FALLBACK : "video/mp4", videoBitsPerSecond: VIDEO_BITS, audioBitsPerSecond: AUDIO_BITS });
+    }
     recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     recorder.onstop = () => {
       if (fromCanvas) video.forEach(t => t.stop());
+      videoTrack = null;
       save(chunks, type);
       render();
     };
-    recorder.onerror = () => say("La grabación falló. Lo grabado hasta ahora se guarda.");
+    recorder.onerror = () => { say("La grabación falló. Lo grabado hasta ahora se guarda."); if (isRecording()) recorder.stop(); };
     recorder.start(CHUNK_MS);
     startedAt = performance.now();
     say("");
@@ -362,12 +470,21 @@ window.Recorder = (() => {
       $("lnCamTab").textContent = hidden ? "◂ Cámara" : "Ocultar ▸";
       $("lnCamTab").setAttribute("aria-expanded", String(!hidden));
     });
-    $("lnRecCamera").addEventListener("change", restart);
+    $("lnRecCamera").addEventListener("change", () => { loadSync(); restart(); });
+    $("lnRecSync").addEventListener("input", saveSync);
+    // Si se cambia de pestaña o se minimiza, el navegador deja de dibujar y el video se congela
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && isRecording() && composite) say("Grabando con la ventana oculta: el video se congela. Vuelve a esta pestaña.");
+    });
     $("lnRecAudio").addEventListener("change", restart);
-    ["lnRecFormat", "lnRecOverlay"].forEach(id => $(id).addEventListener("change", () => {
+    ["lnRecOverlay", "lnRecLyrics"].forEach(id => $(id).addEventListener("change", () => {
       if (isOn()) applyFormat(); else syncOverlayUi();
     }));
-    ["lnRecInputVol", "lnRecSongVol"].forEach(id => $(id).addEventListener("input", applyVolumes));
+    // El formato cambia la resolución que se le pide a la cámara
+    $("lnRecFormat").addEventListener("change", () => { if (isOn()) restart(); else syncOverlayUi(); });
+    ["lnRecInputVol", "lnRecSongVol", "lnRecMixVol"].forEach(id => $(id).addEventListener("input", applyVolumes));
+    applyVolumes();
+    loadSync();
     CHANNELS.forEach(name => $(`lnRec${name}Led`).addEventListener("click", () => resetClip(name)));
     syncOverlayUi();
     render();
