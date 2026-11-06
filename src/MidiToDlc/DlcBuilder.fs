@@ -241,7 +241,11 @@ let build (req: Request) (log: string -> unit) : Async<Result> =
         // 4. Portada
         let artPath =
             match req.AlbumArtPath with
-            | Some p when File.Exists p -> p
+            | Some p when File.Exists p ->
+                // El .rs2dlc apunta a este archivo: el original está en una carpeta temporal
+                let copy = Path.Combine(workDir, "portada" + Path.GetExtension p)
+                File.Copy(p, copy, true)
+                copy
             | _ ->
                 let p = Path.Combine(workDir, "portada.png")
                 defaultArt p req.Title
