@@ -105,7 +105,23 @@ let private enumerate (settings: Settings) (maxSpan: int) (notes: MidiNote list)
     |> List.map makeCandidate
     |> List.filter (fun c -> not c.HasFretted || c.MaxFret - c.MinFret <= maxSpan)
 
+/// La posición que traía la canción original (.psarc), si todas sus notas la tienen y cabe en esta afinación
+let private original (settings: Settings) (notes: MidiNote list) =
+    let place (n: MidiNote) =
+        if n.String < 0 || n.String >= settings.OpenStrings.Length then None
+        else
+            let fret = n.Pitch - settings.OpenStrings[n.String]
+            if fret >= 0 && fret <= settings.MaxFret then Some(n, n.String, fret) else None
+    let placed = notes |> List.map place
+    let strings = placed |> List.choose id |> List.map (fun (_, s, _) -> s)
+    if placed |> List.forall Option.isSome && (List.distinct strings).Length = strings.Length then
+        Some(makeCandidate (List.choose id placed))
+    else None
+
 let private candidatesFor (settings: Settings) (notes: MidiNote list) =
+  match original settings notes with
+  | Some fixedPlace -> [| fixedPlace |]
+  | None ->
     let rec tryWith (notes: MidiNote list) =
         let found =
             match enumerate settings (AnchorWidth - 1) notes with

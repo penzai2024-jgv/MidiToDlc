@@ -35,12 +35,17 @@ let private startTool (name: string) (args: string seq) =
     Process.Start info
 
 /// Guarda un video subido y devuelve su nombre en la carpeta de trabajo
+/// Un archivo nuevo en la carpeta de trabajo: su nombre (lo que se pasa entre páginas) y su ruta
+let newFile (ext: string) =
+    Directory.CreateDirectory workRoot |> ignore
+    let ext = if Regex.IsMatch(ext, "^\.[A-Za-z0-9]{2,5}$") then ext.ToLowerInvariant() else ".bin"
+    let name = Guid.NewGuid().ToString("N") + ext
+    name, Path.Combine(workRoot, name)
+
 let save (body: Stream) (ext: string) : Task<string> =
     task {
-        Directory.CreateDirectory workRoot |> ignore
-        let ext = if Regex.IsMatch(ext, "^\.[A-Za-z0-9]{2,5}$") then ext.ToLowerInvariant() else ".bin"
-        let name = Guid.NewGuid().ToString("N") + ext
-        use file = File.Create(Path.Combine(workRoot, name))
+        let name, path = newFile ext
+        use file = File.Create path
         do! body.CopyToAsync file
         return name
     }

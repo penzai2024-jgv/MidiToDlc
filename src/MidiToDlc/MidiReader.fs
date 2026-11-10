@@ -10,7 +10,12 @@ type MidiNote =
     { TimeMs: float
       EndMs: float
       Pitch: int
-      Velocity: int }
+      Velocity: int
+      /// La cuerda original (0 = la más grave) en los MIDI sacados de un .psarc; -1 si no se sabe
+      String: int }
+
+/// Marca de los MIDI que guardan la cuerda de cada nota en la velocidad de apagado
+let [<Literal>] StringsMarker = "MidiToDlc: cuerda en la velocidad de apagado"
 
 /// Un grupo de notas de una misma pista y canal (equivale a un instrumento).
 type Part =
@@ -68,6 +73,9 @@ let private isDrumName (name: string) =
 let load (path: string) : MidiSong =
     let midi = MidiFile.Read(path, readSettings ())
     let tempoMap = midi.GetTempoMap()
+    let withStrings =
+        midi.GetTrackChunks()
+        |> Seq.exists (fun c -> c.Events.OfType<TextEvent>() |> Seq.exists (fun t -> t.Text = StringsMarker))
 
     let allParts =
         midi.GetTrackChunks()
@@ -99,7 +107,8 @@ let load (path: string) : MidiSong =
                         { TimeMs = ticksToMs tempoMap n.Time
                           EndMs = ticksToMs tempoMap (n.Time + n.Length)
                           Pitch = toInt n.NoteNumber
-                          Velocity = toInt n.Velocity })
+                          Velocity = toInt n.Velocity
+                          String = (if withStrings && toInt n.OffVelocity >= 1 && toInt n.OffVelocity <= 6 then toInt n.OffVelocity - 1 else -1) })
                     |> Seq.sortBy (fun n -> n.TimeMs, n.Pitch)
                     |> Seq.toArray
 

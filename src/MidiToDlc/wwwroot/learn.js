@@ -2,7 +2,12 @@
 window.Learn = (() => {
   const LOOK_AHEAD_S = 3.5;
   const LOOK_BEHIND_S = 0.2;
-  const DEPTH = 0.95;
+  /* Inclinación de la pista (0 plana, 100 empinada) y tamaño de los números: los elige quien toca en Ajustes */
+  const TILT_KEY = "midiToDlc.tilt", NUMBERS_KEY = "midiToDlc.numberScale";
+  let depth = 0.95, horizonAt = 0.2;
+  const numberScale = () => window.MidiToDlcNumberScale || 1;
+  const stripOn = () => !$("lnTabCanvas").hidden;
+  const STRIP_HEIGHT = 150;
   const LEAD_IN_S = 4;
   const END_PAUSE_S = 2;
   const SEEK_STEP_S = 5;
@@ -262,7 +267,9 @@ window.Learn = (() => {
     const W = r.width, H = r.height;
     return {
       g, W, H,
-      horizon: H * 0.2,
+      // Con la tablatura abajo la pista queda más baja: se inclina más para que las notas de adelante no tapen las de atrás
+      horizon: H * Math.max(0.03, horizonAt - (stripOn() ? 0.1 : 0)),
+      depth: depth + (stripOn() ? 0.35 : 0),
       // Los números de los trastes van debajo del mástil: no deben quedar tras los controles
       ground: Math.min(H * 0.84, H - $("lnControls").offsetHeight - NUMBERS_ROOM),
       span: H * 0.27,
@@ -272,7 +279,7 @@ window.Learn = (() => {
 
   /* x en trastes, height de 0 (piso) a 1 (cuerda más alta), z en segundos hacia adelante */
   function project(view, x, height, z) {
-    const s = 1 / (1 + Math.max(z, -0.5) * DEPTH);
+    const s = 1 / (1 + Math.max(z, -0.5) * view.depth);
     return {
       x: view.W / 2 + (x - cam.center) * view.unit * s,
       y: view.horizon + (view.ground - height * view.span - view.horizon) * s,
@@ -353,7 +360,7 @@ window.Learn = (() => {
       g.stroke();
       // Los números de los trastes llegan junto con cada caja
       if (a.from - pos > 0.05) {
-        g.font = `700 ${Math.max(10, 24 * project(view, 0, 0, z1).s)}px ${DISPLAY_FONT}`;
+        g.font = `700 ${Math.max(10, 24 * numberScale() * project(view, 0, 0, z1).s)}px ${DISPLAY_FONT}`;
         g.fillStyle = FRET_NUMBER_COLOR;
         g.textAlign = "center"; g.textBaseline = "top";
         for (let f = a.left + 1; f <= a.right; f++) {
@@ -424,7 +431,7 @@ window.Learn = (() => {
     g.strokeRect(p.x - w / 2, p.y - h / 2, w, h);
     g.shadowBlur = 0;
     // El traste que hay que pisar, con borde oscuro para que se lea sobre cualquier color
-    const numberSize = Math.max(GEM_NUMBER_MIN, GEM_NUMBER_SIZE * p.s);
+    const numberSize = Math.max(GEM_NUMBER_MIN * numberScale(), GEM_NUMBER_SIZE * numberScale() * p.s);
     g.font = `700 ${numberSize}px ${DISPLAY_FONT}`;
     g.textAlign = "center"; g.textBaseline = "middle";
     g.lineJoin = "round";
@@ -1491,6 +1498,26 @@ window.Learn = (() => {
     if (judge) judge.hitWindow = Number($("lnTolerance").value) / 1000;
   }
 
+  /* 50 es la vista de siempre; más alto, el horizonte sube y la pista se alarga hacia el fondo */
+  function applyTilt() {
+    const t = Number($("lnTilt").value) / 100;
+    horizonAt = 0.32 - 0.24 * t;
+    depth = 0.55 + 0.8 * t;
+    $("lnTiltText").textContent = `${$("lnTilt").value}`;
+  }
+
+  function applyNumbers() {
+    const k = Number($("lnNumbers").value) / 100;
+    window.MidiToDlcNumberScale = k;
+    $("lnNumbersText").textContent = `${$("lnNumbers").value} %`;
+    // Notas más grandes necesitan más espacio entre cuerdas para no montarse unas sobre otras
+    $("lnTabCanvas").style.height = `min(${Math.round(STRIP_HEIGHT * Math.max(1, k * 0.85))}px, 38vh)`;
+  }
+
+  function readNumber(key, fallback) {
+    try { const v = Number(localStorage.getItem(key)); return localStorage.getItem(key) == null || !Number.isFinite(v) ? fallback : v; } catch { return fallback; }
+  }
+
   function readFlag(key, fallback) {
     try {
       const value = localStorage.getItem(key);
@@ -1506,6 +1533,49 @@ window.Learn = (() => {
     $("lnTabStripOn").checked = on;
     $("lnTabCanvas").hidden = !on;
     writeFlag(TAB_STRIP_KEY, on);
+  }
+
+  /* ---------- Cuenta antes de arrancar (al grabar) ---------- */
+  const COUNT_IN_S = 2;
+  let counting = 0;
+
+  function countClick(ctx, first) {
+    const osc = ctx.createOscillator(), gain = ctx.createGain(), now = ctx.currentTime;
+    osc.frequency.value = first ? 1760 : 1320;
+    gain.gain.setValueAtTime(0.25, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(gain);
+    gain.connect(ctx.destination);   // directo a los parlantes: no entra en la canción que se graba
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  /* Dos segundos para acomodarse: la canción arranca sola al final y antes no se califica nada */
+  function countIn() {
+    if (!open || counting || api().isPlaying() || !$("lnStart").hidden) return false;
+    if (finished) { $("lnResult").hidden = true; restart(); }
+    let left = COUNT_IN_S;
+    const ctx = api().audioContext();
+    ctx.resume().catch(() => {});
+    const show = () => {
+      $("lnCount").textContent = String(left);
+      $("lnCount").hidden = false;
+      countClick(ctx, left === COUNT_IN_S);
+    };
+    show();
+    counting = setInterval(() => {
+      left -= 1;
+      if (left > 0) { show(); return; }
+      cancelCount();
+      api().play();
+    }, 1000);
+    return true;
+  }
+
+  function cancelCount() {
+    clearInterval(counting);
+    counting = 0;
+    $("lnCount").hidden = true;
   }
 
   function togglePlay() {
@@ -1586,6 +1656,12 @@ window.Learn = (() => {
     $("lnSource").addEventListener("change", () => api().setSourceMode($("lnSource").value));
     $("lnMute").addEventListener("change", () => { if (tab) api().setTrackMuted(tab.trackId, $("lnMute").checked); });
     $("lnLatency").addEventListener("change", writeLatency);
+    $("lnTilt").value = readNumber(TILT_KEY, 50);
+    $("lnNumbers").value = readNumber(NUMBERS_KEY, 100);
+    applyTilt();
+    applyNumbers();
+    $("lnTilt").addEventListener("input", () => { applyTilt(); try { localStorage.setItem(TILT_KEY, $("lnTilt").value); } catch {} });
+    $("lnNumbers").addEventListener("input", () => { applyNumbers(); try { localStorage.setItem(NUMBERS_KEY, $("lnNumbers").value); } catch {} });
     $("lnTolerance").addEventListener("change", () => {
       applyTolerance();
       try { localStorage.setItem(TOLERANCE_KEY, $("lnTolerance").value); } catch {}
@@ -1646,6 +1722,17 @@ window.Learn = (() => {
     showTabStrip,
     cameraBehind,
     cameraOff: () => setView("game"),
+    countIn,
+    cancelCount,
+    // Para ponerle la tab a un video ya grabado: la canción entera desde el principio, sin cuenta
+    playFromStart: () => {
+      if (!open) return false;
+      cancelCount();
+      $("lnResult").hidden = true;
+      restart(0);
+      api().play();
+      return true;
+    },
     setTransparent: (on) => { transparent = on; },
     getState: () => ({ best, tab: lastTabKey, records, history, adaptive, level: levelChoice, last: lastRuns }),
     setState: (state) => {

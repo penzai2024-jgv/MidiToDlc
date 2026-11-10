@@ -565,7 +565,8 @@ window.Preview = (() => {
     g.save();
     g.beginPath(); g.rect(labelW, 0, laneW, h); g.clip();
     const notes = arr.notes;
-    const gemW = 24, gemH = Math.min(gap - 3, 18);
+    const k = window.MidiToDlcNumberScale || 1;   // tamaño de los números, elegido en Ajustes de la práctica
+    const gemW = 24 * k, gemH = Math.max(Math.min(gap - 3, 18 * k), 15 * k);
     const i0 = lowerBound(notes, (from - off - MAX_NOTE_S * 3) * 1000);
     const active = [];
     g.textAlign = "center"; g.textBaseline = "middle";
@@ -586,7 +587,7 @@ window.Preview = (() => {
       g.fillStyle = color;
       g.beginPath(); g.roundRect(x - gemW / 2, y - gemH / 2, gemW, gemH, 4); g.fill();
       // En la letra de títulos el 0 se confunde con una D: un traste tiene que leerse sin dudar
-      g.fillStyle = "#111"; g.font = "700 13px " + token("--ui");
+      g.fillStyle = "#111"; g.font = `700 ${13 * k}px ` + token("--ui");
       g.fillText(String(n[3]), x, y + 0.5);
     }
     g.textBaseline = "alphabetic";
@@ -597,7 +598,7 @@ window.Preview = (() => {
     g.fillRect(X(pos) - 1, 16, 2, h - 26);
 
     // Lo que suena ahora, grande y con el color de su cuerda sobre la línea de reproducción, hasta que termine la nota
-    const nowX = X(pos), bigW = 36, bigH = Math.min(gap + 2, 30);
+    const nowX = X(pos), bigW = 36 * k, bigH = Math.max(Math.min(gap + 2, 30 * k), 22 * k);
     g.textAlign = "center"; g.textBaseline = "middle";
     active.forEach(({ n, y, endX }) => {
       if (endX <= nowX) return;
@@ -618,7 +619,7 @@ window.Preview = (() => {
       g.fillStyle = fill;
       g.beginPath(); g.roundRect(nowX - bigW / 2, top, bigW, bigH, 6); g.fill();
       g.restore();
-      g.fillStyle = "#111"; g.font = "800 19px " + token("--ui");
+      g.fillStyle = "#111"; g.font = `800 ${19 * k}px ` + token("--ui");
       g.fillText(String(n[3]), nowX, y + 0.5);
     });
     g.textBaseline = "alphabetic";

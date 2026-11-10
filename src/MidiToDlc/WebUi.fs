@@ -616,6 +616,21 @@ let private videoJob (ctx: HttpContext) : IResult =
 let private videoReveal (ctx: HttpContext) : IResult =
     if PhoneVideo.reveal (string ctx.Request.RouteValues["id"]) then Results.Ok() else Results.NotFound()
 
+// El celular por USB (adb)
+let private usbResult (r: Result<'a, string>) =
+    match r with
+    | Ok v -> Results.Ok {| ok = true; value = box v |}
+    | Error why -> Results.Ok {| ok = false; error = why |}
+
+let private usbAction (action: unit -> 'a) : IResult =
+    try Results.Ok {| ok = true; value = box (action ()) |}
+    with e -> Results.Ok {| ok = false; error = e.Message |}
+
+let private usbFetch (ctx: HttpContext) : IResult =
+    match PhoneAdb.fetch (string ctx.Request.RouteValues["id"]) with
+    | Some f -> Results.Ok {| state = f.State; video = f.Video; error = f.Error |}
+    | None -> Results.NotFound()
+
 let run (port: int) (openBrowser: bool) =
   let url = $"http://localhost:%d{port}"
   if alreadyRunning url then
@@ -659,6 +674,15 @@ let run (port: int) (openBrowser: bool) =
     app.MapGet("/api/songs/{id}/lyrics", Func<HttpContext, IResult>(songLyrics)) |> ignore
     app.MapPost("/api/psarc/open", Func<HttpContext, Task<IResult>>(psarcOpen)) |> ignore
     app.MapPost("/api/video/upload", Func<HttpContext, Task<IResult>>(videoUpload)) |> ignore
+    app.MapGet("/api/phone/usb", Func<IResult>(fun () -> usbAction (fun () -> match PhoneAdb.device () with Ok d -> d.Model | Error why -> failwith why))) |> ignore
+    app.MapPost("/api/phone/usb/prepare", Func<IResult>(fun () -> usbResult (PhoneAdb.prepare ()))) |> ignore
+    app.MapPost("/api/phone/usb/start", Func<IResult>(fun () -> usbAction PhoneAdb.start)) |> ignore
+    app.MapPost("/api/phone/usb/stop", Func<IResult>(fun () -> usbAction PhoneAdb.stop)) |> ignore
+    app.MapGet("/api/phone/usb/videos", Func<IResult>(fun () -> usbAction (fun () -> match PhoneAdb.device () with Ok _ -> PhoneAdb.videos () |> Array.truncate 15 | Error why -> failwith why))) |> ignore
+    app.MapPost("/api/phone/usb/pull", Func<HttpContext, IResult>(fun ctx -> usbResult (PhoneAdb.pullVideo (string ctx.Request.Query["path"])))) |> ignore
+    app.MapPost("/api/phone/usb/newest", Func<IResult>(fun () -> usbResult (PhoneAdb.pullNewest ()))) |> ignore
+    app.MapGet("/api/phone/usb/fetch/{id}", Func<HttpContext, IResult>(usbFetch)) |> ignore
+    app.MapPost("/api/phone/usb/mirror", Func<HttpContext, IResult>(fun ctx -> usbResult (PhoneAdb.mirror (string ctx.Request.Query["orientation"])))) |> ignore
     app.MapPost("/api/video/merge", Func<HttpContext, Task<IResult>>(videoMerge)) |> ignore
     app.MapGet("/api/video/merge/{id}", Func<HttpContext, IResult>(videoJob)) |> ignore
     app.MapPost("/api/video/merge/{id}/reveal", Func<HttpContext, IResult>(videoReveal)) |> ignore

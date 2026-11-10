@@ -224,7 +224,7 @@ type private ArrangementNotes =
     { Name: string
       Program: int
       Tuning: int16[]
-      Notes: (float32 * float32 * int * byte)[] }   // inicio s, fin s, tono, intensidad
+      Notes: (float32 * float32 * int * byte * int)[] }   // inicio s, fin s, tono, intensidad, cuerda
 
 /// Solo el nivel más difícil de cada frase: es la canción completa, los otros son versiones simplificadas.
 let private hardestNotes (sng: SNG) =
@@ -253,27 +253,27 @@ let private arrangementNotes (name: string) (sng: SNG) =
             let pitches =
                 if n.Mask.HasFlag NoteMask.Chord && n.ChordId >= 0 && n.ChordId < sng.Chords.Length then
                     sng.Chords[n.ChordId].Frets
-                    |> Array.mapi (fun s fret -> if fret >= 0y then pitch s (int fret) else None)
+                    |> Array.mapi (fun s fret -> if fret >= 0y then pitch s (int fret) |> Option.map (fun p -> p, s) else None)
                     |> Array.choose id
                 else
-                    pitch (int n.StringIndex) (int n.Fret) |> Option.toArray
-            pitches |> Array.map (fun p -> n.Time, ends, p, velocity))
-        |> Array.filter (fun (_, _, p, _) -> p >= 0 && p <= 127)
+                    pitch (int n.StringIndex) (int n.Fret) |> Option.map (fun p -> p, int n.StringIndex) |> Option.toArray
+            pitches |> Array.map (fun (p, s) -> n.Time, ends, p, velocity, s))
+        |> Array.filter (fun (_, _, p, _, _) -> p >= 0 && p <= 127)
     { Name = name
       Program = (if isBass then 33 else 29)
       Tuning = tuning
       Notes = notes }
 
 /// Dos notas iguales no se pueden pisar en un MIDI: la primera se corta donde empieza la otra.
-let private withoutOverlaps (notes: (float32 * float32 * int * byte)[]) =
+let private withoutOverlaps (notes: (float32 * float32 * int * byte * int)[]) =
     notes
-    |> Array.groupBy (fun (_, _, p, _) -> p)
+    |> Array.groupBy (fun (_, _, p, _, _) -> p)
     |> Array.collect (fun (_, same) ->
-        let sorted = same |> Array.sortBy (fun (t, _, _, _) -> t) |> Array.distinctBy (fun (t, _, _, _) -> t)
+        let sorted = same |> Array.sortBy (fun (t, _, _, _, _) -> t) |> Array.distinctBy (fun (t, _, _, _, _) -> t)
         sorted
-        |> Array.mapi (fun i (t, e, p, v) ->
-            let next = if i + 1 < sorted.Length then (let (nt, _, _, _) = sorted[i + 1] in nt) else e
-            t, min e next, p, v))
+        |> Array.mapi (fun i (t, e, p, v, s) ->
+            let next = if i + 1 < sorted.Length then (let (nt, _, _, _, _) = sorted[i + 1] in nt) else e
+            t, min e next, p, v, s))
 
 /// Pulsos en segundos y si cada uno empieza compás. Lo que hay antes del primer pulso cuenta como un compás de relleno.
 let private beatGrid (sng: SNG) =
@@ -339,18 +339,21 @@ let private noteTrack (times: float[]) (channel: int) (arr: ArrangementNotes) =
     let events =
         [ yield 0L, 0, (SequenceTrackNameEvent(arr.Name) :> MidiEvent)
           yield 0L, 1, (ProgramChangeEvent(SevenBitNumber(byte arr.Program), Channel = channel) :> MidiEvent)
-          for start, finish, p, velocity in withoutOverlaps arr.Notes do
+          for start, finish, p, velocity, str in withoutOverlaps arr.Notes do
               let on = tickAt times (float start)
               let off = max (on + 1L) (tickAt times (float finish))
               yield on, 3, (NoteOnEvent(SevenBitNumber(byte p), SevenBitNumber velocity, Channel = channel) :> MidiEvent)
-              yield off, 2, (NoteOffEvent(SevenBitNumber(byte p), SevenBitNumber 0uy, Channel = channel) :> MidiEvent) ]
+              // La cuerda original va en la velocidad de apagado (1 = la más grave), que ningún sintetizador usa
+              yield off, 2, (NoteOffEvent(SevenBitNumber(byte p), SevenBitNumber(byte (str + 1)), Channel = channel) :> MidiEvent) ]
     trackFrom events
 
 let private writeMidi (path: string) (grid: (float * bool)[]) (arrangements: ArrangementNotes list) =
     let times = grid |> Array.map fst
     let midi = MidiFile()
     midi.TimeDivision <- TicksPerQuarterNoteTimeDivision(ticksPerBeat)
-    midi.Chunks.Add(tempoTrack grid)
+    let tempo = tempoTrack grid
+    tempo.Events.Insert(0, TextEvent(MidiReader.StringsMarker))
+    midi.Chunks.Add(tempo)
     arrangements
     |> List.iteri (fun i arr ->
         // El canal 10 es de batería

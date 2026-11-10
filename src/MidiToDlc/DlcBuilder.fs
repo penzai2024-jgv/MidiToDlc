@@ -141,7 +141,8 @@ let fretPart (song: MidiReader.MidiSong) (arr: ArrangementRequest) =
     let part = choosePart song arr.Instrument arr.PartId
 
     // Muchos MIDI escriben el bajo una octava arriba (como en partitura): si no baja de E2, se baja una octava.
-    let octaveDown = arr.Instrument = Bass && part.MinPitch >= 40
+    // Si trae las cuerdas originales (sacado de un .psarc), ya está en su octava real
+    let octaveDown = arr.Instrument = Bass && part.MinPitch >= 40 && not (part.Notes |> Array.exists (fun n -> n.String >= 0))
     let notes =
         if octaveDown then part.Notes |> Array.map (fun n -> { n with Pitch = n.Pitch - 12 })
         else part.Notes

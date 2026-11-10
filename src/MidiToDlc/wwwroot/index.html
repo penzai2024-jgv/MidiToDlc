@@ -267,8 +267,11 @@
   .ln-rec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 600; }
   .learn canvas.ln-tab-strip { position: static; flex: 0 0 100%; height: 150px; background: rgba(5,7,9,.6); border-radius: var(--r); touch-action: auto; }
   .learn canvas.ln-tab-strip[hidden] { display: none; }
+  .ln-size input { width: 110px; }
   .learn.camera-behind .ln-cam-box, .learn.camera-behind .ln-notes, .learn.camera-behind .ln-top { display: none; }
   .ln-controls label[hidden] { display: none; }
+  .ln-count { position: absolute; inset: 0; display: grid; place-items: center; font: 800 min(28vh, 220px)/1 var(--display, sans-serif); color: #fff; text-shadow: 0 4px 24px #000, 0 0 4px #000; pointer-events: none; z-index: 5; }
+  .ln-count[hidden] { display: none; }
   .ln-lyrics { position: absolute; left: 50%; top: 50px; transform: translateX(-50%); width: min(900px, calc(100vw - 32px)); text-align: center; pointer-events: none; text-shadow: 0 2px 6px #000, 0 0 2px #000; }
   .ln-lyrics[hidden] { display: none; }
   .ln-lyrics p { margin: 0; }
@@ -309,6 +312,12 @@
   .ln-chan input[type=range] { width: 100%; }
   .ln-chan.off { opacity: .45; }
   .ln-rec-import { cursor: pointer; justify-content: center; }
+  .ln-phone { display: grid; gap: 8px; max-width: 320px; }
+  .ln-phone[hidden] { display: none; }
+  .ln-phone-videos { display: grid; gap: 6px; max-width: 360px; }
+  .ln-phone-videos[hidden] { display: none; }
+  .ln-phone-videos .btn { justify-content: flex-start; text-align: left; font-variant-numeric: tabular-nums; }
+  .ln-phone-status { margin: 0; font-size: 13px; color: var(--ink-2); }
   .ln-rec-import[hidden], #lnRecSyncRow[hidden] { display: none; }
   /* De −48 a 0 dB: verde hasta −12, amarillo hasta −6, rojo al final. Lo que no suena queda tapado */
   .ln-vu { --level: 0; --peak: 0; grid-column: 1 / -1; position: relative; height: 9px; border-radius: 2px; background: linear-gradient(90deg, #7cf29a 0 75%, #f2c12e 75% 87.5%, #ff5a4f 87.5%); overflow: hidden; }
@@ -856,6 +865,7 @@
     <button type="button" class="ln-cam-tab" id="lnCamTab" aria-expanded="true">Ocultar ▸</button>
     <video class="ln-cam" id="lnCam" muted playsinline></video>
   </div>
+  <div class="ln-count" id="lnCount" aria-live="assertive" hidden></div>
   <div class="ln-lyrics" id="lnLyrics" aria-live="off" hidden><p class="ln-lyric-line" id="lnLyricNow"></p><p class="next" id="lnLyricNext"></p></div>
   <aside class="ln-seq" id="lnSeq" aria-label="Notas en orden" hidden>
     <div class="ln-seq-head"><span>Notas en orden <small id="lnSeqCount"></small></span><button type="button" class="btn mini" id="lnSeqClose" aria-label="Cerrar la lista de notas">×</button></div>
@@ -882,6 +892,7 @@
     <label title="La canción se detiene en cada nota hasta que la toques. Espacio salta la nota"><input type="checkbox" id="lnWait"> Espérame</label>
     <label title="En el sintetizador, deja de sonar la pista que estás tocando"><input type="checkbox" id="lnMute" checked> Sin mi instrumento</label>
     <label title="Tablatura que corre de derecha a izquierda mientras tocas"><input type="checkbox" id="lnTabStripOn"> Tablatura abajo</label>
+    <label class="ln-size" title="Agranda las notas y sus números en la tablatura de abajo y en la pista: para verlas de lejos al grabarte">Tamaño notas <input type="range" id="lnNumbers" min="70" max="250" step="10" value="100" aria-label="Tamaño de las notas"> <small id="lnNumbersText">100 %</small></label>
     <label id="lnLyricsLabel" title="La letra arriba, para cantar mientras tocas" hidden><input type="checkbox" id="lnLyricsOn" checked> Letra</label>
     <button type="button" id="lnSeqOn" class="btn mini" aria-pressed="false" title="Todas las notas de la canción en el orden en que se tocan">Notas en orden</button>
     <label title="Tu cámara a pantalla completa, con solo lo necesario para tocar encima">Vista
@@ -899,6 +910,7 @@
             <option value="100">Estricto · 100 ms</option><option value="150">Normal · 150 ms</option><option value="220">Amplio · 220 ms</option>
           </select>
         </label>
+        <label title="Más alto: el horizonte sube y la pista se ve más inclinada y larga hacia el fondo"><span>Inclinación de la pista <small id="lnTiltText">50</small></span><input type="range" id="lnTilt" min="0" max="100" step="5" value="50" aria-label="Inclinación de la pista"></label>
         <label title="Si te marca tarde o temprano tocando a tiempo, compénsalo aquí">Latencia <input type="number" id="lnLatency" min="-300" max="300" step="5" value="0"> ms</label>
       </div>
     </details>
@@ -930,11 +942,27 @@
           </select>
         </label>
         <label title="Si la canción trae letra y la tienes activada, también sale en el video"><span>Letra en el video</span><input type="checkbox" id="lnRecLyrics" checked></label>
+        <label title="Al pulsar Grabar cuenta 2, 1 y la canción arranca sola desde donde está: tiempo para tomar el instrumento. Durante la cuenta no se califica nada"><span>Cuenta de 2 s y arrancar la canción</span><input type="checkbox" id="lnRecCount" checked></label>
         <label id="lnRecSyncRow" title="La cámara entrega la imagen tarde. Si en el video el sonido llega antes que el golpe, sube este valor. Se guarda para cada cámara"><span>Sincronía cámara <small id="lnRecSyncText">100 ms</small></span><input type="range" id="lnRecSync" min="0" max="400" step="10" value="100" aria-label="Retraso del audio para ir con la imagen, en milisegundos"></label>
         <label id="lnRecAlphaRow" title="Qué tanto se ve el juego sobre la cámara">Opacidad <input type="range" id="lnRecAlpha" min="10" max="100" step="5" value="60"></label>
         <button type="button" id="lnRecToggle" class="btn mini">Encender cámara</button>
         <button type="button" id="lnRecOff" class="btn mini" hidden>Apagar cámara</button>
-        <label class="btn mini ln-rec-import" id="lnRecImportLabel" hidden title="El video que grabó el celular: se alinea solo con la canción y se le pone el juego encima">Importar video del celular<input type="file" id="lnRecImport" accept="video/*" hidden></label>
+        <button type="button" id="lnPhoneReuse" class="btn mini" hidden title="Si la sesión se cerró o se dañó: eliges un video que ya grabaste con el celular y se le pone la tab encima">Usar un video ya grabado del celular</button>
+        <div class="ln-phone-videos" id="lnPhoneVideos" hidden></div>
+        <div class="ln-phone" id="lnPhoneBox" hidden title="Con el celular Android conectado por USB y la depuración USB activa, como para scrcpy">
+          <button type="button" id="lnPhoneLink" class="btn mini">Conectar celular por USB</button>
+          <button type="button" id="lnPhoneMirror" class="btn mini">Ver el celular en el PC (scrcpy)</button>
+          <label title="Si en el PC la vista sale de lado, gírala como tienes el celular. Se recuerda">Girar la vista
+            <select id="lnPhoneTurn">
+              <option value="0">Sin girar</option>
+              <option value="90" selected>90° (celular acostado)</option>
+              <option value="180">180°</option>
+              <option value="270">270°</option>
+            </select>
+          </label>
+          <p class="ln-phone-status" id="lnPhoneStatus" role="status"></p>
+        </div>
+        <label class="btn mini ln-rec-import" id="lnRecImportLabel" hidden title="Con el celular por cable USB trae solo su último video; si no, eliges el archivo. Se alinea solo con la canción y se le pone el juego encima">Importar video del celular<input type="file" id="lnRecImport" accept="video/*" hidden></label>
         <p class="ln-rec-msg" id="lnRecMsg" role="status"></p>
       </div>
     </details>

@@ -41,6 +41,8 @@ window.Recorder = (() => {
   let phone = null;            // { song, out }: la canción que se graba con la capa para alinearla
   let layerId = "";            // la última capa grabada, ya guardada en el programa
   let layerDrawn = false;      // si en la capa salió algo (juego, tablatura o letra)
+  let usb = null;              // el celular por USB, con la cámara lista: { model }
+  let usbStopping = null;      // la respuesta del celular al detener: trae con qué consultar su video
   let lastFrameAt = 0;         // cuándo se le pasó el último cuadro al video
 
   const say = (text) => { $("lnRecMsg").textContent = text; };
@@ -53,6 +55,7 @@ window.Recorder = (() => {
   const withGame = () => overlay() === "game" || overlay() === "both";
   const withTab = () => overlay() === "tab" || overlay() === "both";
   const withLyrics = () => $("lnRecLyrics").checked;
+  const withCountIn = () => $("lnRecCount").checked;
   const LYRIC_SIZE = 0.034, LYRIC_TOP = 0.03;   // en proporción al ancho del video
 
   async function fillDevices() {
@@ -353,6 +356,11 @@ window.Recorder = (() => {
     $("lnRecWave").hidden = !on || Boolean(phone);
     $("lnRecSyncRow").hidden = phoneMode();
     $("lnRecImportLabel").hidden = !phoneMode() || !layerId || recording;
+    $("lnPhoneReuse").hidden = !phoneMode() || recording;
+    if (recording) $("lnPhoneVideos").hidden = true;
+    $("lnPhoneBox").hidden = !phone;
+    $("lnPhoneLink").textContent = usb ? "Volver a abrir la cámara del celular" : "Conectar celular por USB";
+    $("lnPhoneLink").disabled = recording;
     $("lnRecTime").hidden = !recording;
     ["lnRecCamera", "lnRecFormat", "lnRecOverlay", "lnRecLyrics"].forEach(id => { $(id).disabled = recording; });
     $("lnRecAudio").disabled = recording || phoneMode();   // con el celular, el sonido lo graba él
@@ -379,6 +387,8 @@ window.Recorder = (() => {
   }
 
   function turnOff() {
+    usb = null;
+    $("lnPhoneStatus").textContent = "";
     window.Learn.cameraOff();
     window.Learn.setTransparent(false);
     cancelAnimationFrame(frameId);
@@ -397,7 +407,7 @@ window.Recorder = (() => {
   }
 
   /* Con el celular: aquí se graba solo el juego, sin fondo, y la canción para saber después dónde va */
-  function turnOnPhone() {
+  function turnOnPhone(link = true) {
     if (!layerType()) { say("Este navegador no graba con transparencia. Actualiza Chrome e intenta de nuevo."); return; }
     const preview = window.Preview.learn;
     const ctx = preview.audioContext();
@@ -409,7 +419,51 @@ window.Recorder = (() => {
     window.Learn.setTransparent(true);
     applyFormat();
     frame();
-    say("1. Conecta la salida de tu interfaz al micrófono del celular y ponlo a grabar. 2. Pulsa Grabar aquí y toca. 3. Al terminar detén los dos e importa el video del celular.");
+    say("Conecta la salida de tu interfaz al micrófono del celular. Luego conéctalo por USB para manejar su cámara desde aquí, o graba con su app de cámara e importa el video al final.");
+    if (link) autoLink().catch(() => {});
+  }
+
+  /* ---------- El celular por USB: adb, el mismo que usa scrcpy ---------- */
+  const usbCall = async (path) => (await fetch(`/api/phone/usb${path}`, { method: "POST" })).json();
+  const TURN_KEY = "midiToDlc.scrcpyTurn";
+
+  /* Abre la cámara del celular en modo video y deja ubicado su botón de grabar */
+  async function linkPhone() {
+    say("Abriendo la cámara del celular en modo video…");
+    $("lnPhoneLink").disabled = true;
+    try {
+      const reply = await usbCall("/prepare");
+      if (!reply.ok) throw new Error(reply.error);
+      usb = { model: reply.value };
+      $("lnPhoneStatus").textContent = `${usb.model}: cámara lista en modo video.`;
+      say("Celular listo. Encuádrate (con scrcpy lo ves en el PC) y pulsa Grabar: el celular empieza a la vez.");
+    } catch (e) {
+      usb = null;
+      $("lnPhoneStatus").textContent = "";
+      say(e.message || "No pude conectar el celular.");
+    }
+    $("lnPhoneLink").disabled = false;
+    render();
+  }
+
+  async function mirrorPhone() {
+    try { localStorage.setItem(TURN_KEY, $("lnPhoneTurn").value); } catch {}
+    const reply = await usbCall(`/mirror?orientation=${$("lnPhoneTurn").value}`).catch(() => null);
+    if (reply && !reply.ok) say(reply.error);
+  }
+
+  /* Al detener, el celular guarda su video; en cuanto termina se trae y se mezcla */
+  async function awaitPhoneVideo(stopping) {
+    const stopped = await stopping;
+    if (!stopped?.ok) { say(stopped?.error || "No pude detener el celular."); render(); return; }
+    say("Esperando que el celular guarde el video…");
+    for (;;) {
+      await pause(POLL_MS);
+      const job = await (await fetch(`/api/phone/usb/fetch/${stopped.value}`)).json();
+      if (job.state === "error") { say(`${job.error} Si quedó guardado en el celular, impórtalo a mano.`); render(); return; }
+      if (job.state === "pulling") say("Pasando el video del celular al PC…");
+      if (job.state === "done") { await mergeWith(job.video); return; }
+    }
   }
 
   async function turnOn() {
@@ -460,6 +514,7 @@ window.Recorder = (() => {
   /* La capa se guarda en el programa; el video final sale al importar el del celular */
   async function keepLayer(chunks, type) {
     if (!layerDrawn) {
+      reuseVideo = null;
       say("La capa quedó vacía: no se veía el juego, la tablatura ni la letra. Revisa Encima del video y que la tablatura esté abierta, y graba de nuevo.");
       render();
       return;
@@ -468,7 +523,9 @@ window.Recorder = (() => {
     try {
       const reply = await fetch("/api/video/upload?ext=.webm", { method: "POST", body: new Blob(chunks, { type }) });
       layerId = (await reply.json()).id;
-      say("Listo. Detén la grabación del celular, pasa el video a este PC y pulsa Importar video del celular.");
+      if (reuseVideo) { const video = reuseVideo; reuseVideo = null; render(); await mergeWith(video); return; }
+      if (remoteTake) { remoteTake = false; render(); awaitPhoneVideo(usbStopping); return; }
+      say("Listo. Detén la grabación del celular y pulsa Importar video del celular: con el cable USB lo trae solo.");
     } catch {
       say("No pude guardar la capa del juego. Graba de nuevo.");
     }
@@ -476,6 +533,101 @@ window.Recorder = (() => {
   }
 
   const pause = (ms) => new Promise(done => setTimeout(done, ms));
+
+  /* ---------- Un video ya grabado: se le vuelve a grabar la tab encima ---------- */
+  let reuseVideo = null;       // el video del celular que espera su capa
+  let reusePicking = false;    // el explorador de archivos se abrió para esto, no para Importar
+
+  /* Los últimos videos del celular por USB; sin cable, se elige el archivo del PC */
+  async function listPhoneVideos() {
+    const box = $("lnPhoneVideos");
+    if (!box.hidden) { box.hidden = true; return; }
+    say("Buscando los videos del celular…");
+    const reply = await (await fetch("/api/phone/usb/videos")).json().catch(() => ({ ok: false, error: "El programa no respondió." }));
+    if (!reply.ok || !reply.value.length) {
+      say(`${reply.ok ? "El celular no tiene videos." : reply.error} Elige el video en el PC.`);
+      reusePicking = true;
+      $("lnRecImport").click();
+      return;
+    }
+    const rows = reply.value.map(v => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn mini";
+      b.textContent = `${v.date} · ${Math.round(v.size / 1048576)} MB · ${v.folder}/${v.name}`;
+      b.addEventListener("click", () => reuseFromPhone(v.path, v.name));
+      return b;
+    });
+    const other = document.createElement("button");
+    other.type = "button"; other.className = "btn mini";
+    other.textContent = "Elegir un archivo del PC…";
+    other.addEventListener("click", () => { reusePicking = true; $("lnRecImport").click(); });
+    box.replaceChildren(...rows, other);
+    box.hidden = false;
+    say("Elige el video. Luego la canción suena desde el inicio y se graba solo la tab, para ponerla encima.");
+  }
+
+  async function reuseFromPhone(path, name) {
+    $("lnPhoneVideos").hidden = true;
+    say(`Pasando ${name} del celular al PC…`);
+    const reply = await (await fetch(`/api/phone/usb/pull?path=${encodeURIComponent(path)}`, { method: "POST" })).json().catch(() => ({ ok: false, error: "El programa no respondió." }));
+    if (!reply.ok) { say(reply.error); return; }
+    for (;;) {
+      await pause(POLL_MS);
+      const job = await (await fetch(`/api/phone/usb/fetch/${reply.value}`)).json();
+      if (job.state === "error") { say(job.error); return; }
+      if (job.state === "done") { layOver(job.video); return; }
+    }
+  }
+
+  async function reuseFile(file) {
+    const ext = (file.name.match(/\.[A-Za-z0-9]{2,5}$/) || [".mp4"])[0];
+    say("Copiando el video…");
+    try {
+      const uploaded = await (await fetch(`/api/video/upload?ext=${encodeURIComponent(ext)}`, { method: "POST", body: file })).json();
+      layOver(uploaded.id);
+    } catch {
+      say("No se pudo copiar el video.");
+    }
+  }
+
+  /* Graba la tab de la canción entera, desde el principio; al terminar (o al pulsar Detener) se mezcla con el video */
+  function layOver(videoId) {
+    if (!phone) turnOnPhone(false);
+    if (!phone) return;
+    const learn = window.Preview.learn;
+    if (learn.rate && learn.rate() !== 1) say("Ojo: la velocidad no está al 100 %; el sonido no va a coincidir con tu video.");
+    reuseVideo = videoId;
+    remoteTake = false;
+    startLayer();
+    window.Learn.playFromStart();
+    say("Grabando la tab desde el inicio de la canción. Si tu video era de una parte, pulsa Detener cuando pase esa parte.");
+    let started = false;
+    const watch = setInterval(() => {
+      if (!isRecording()) { clearInterval(watch); return; }
+      if (learn.isPlaying()) started = true;
+      else if (started) { clearInterval(watch); stop(); }
+    }, POLL_MS);
+    render();
+  }
+
+  /* Importar: con el celular por cable trae solo su último video; sin cable, se elige el archivo a mano */
+  let pickingFile = false;
+  async function importFromPhone(ev) {
+    if (pickingFile) { pickingFile = false; return; }
+    ev.preventDefault();
+    if (!layerId) return;
+    say("Buscando el último video del celular por USB…");
+    const reply = await usbCall("/newest").catch(() => ({ ok: false, error: "El programa no respondió." }));
+    if (!reply.ok) {
+      say(`${reply.error} Elige el video a mano.`);
+      pickingFile = true;
+      $("lnRecImport").click();
+      return;
+    }
+    $("lnRecImportLabel").hidden = true;
+    say(`Pasando ${reply.value.name} del celular al PC…`);
+    awaitPhoneVideo(Promise.resolve({ ok: true, value: reply.value.id }));
+  }
 
   async function importPhone(file) {
     $("lnRecImport").value = "";
@@ -485,10 +637,19 @@ window.Recorder = (() => {
     say("Copiando el video del celular…");
     try {
       const uploaded = await (await fetch(`/api/video/upload?ext=${encodeURIComponent(ext)}`, { method: "POST", body: file })).json();
+      await mergeWith(uploaded.id);
+    } catch (e) {
+      say(e.message || "No se pudo copiar el video.");
+      render();
+    }
+  }
+
+  async function mergeWith(phoneId) {
+    try {
       const name = fileName().replace(/\.mp4$/, "") + " (celular)";
       const started = await (await fetch("/api/video/merge", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ layer: layerId, phone: uploaded.id, name }),
+        body: JSON.stringify({ layer: layerId, phone: phoneId, name }),
       })).json();
       if (started.error) throw new Error(started.error);
       for (;;) {
@@ -511,8 +672,33 @@ window.Recorder = (() => {
     render();
   }
 
-  function start() {
-    if (phone) { startLayer(); return; }
+  let remoteTake = false;      // esta toma la graba también el celular conectado
+
+  /* Si el celular está conectado por cable, se prepara solo: no hay que pulsar Conectar */
+  let linking = null;   // la conexión en curso: si ya se está conectando, se espera esa misma
+  function autoLink() {
+    if (usb) return Promise.resolve();
+    linking ||= (async () => {
+      const found = await (await fetch("/api/phone/usb")).json().catch(() => null);
+      if (found?.ok) await linkPhone();
+    })().finally(() => { linking = null; });
+    return linking;
+  }
+
+  async function start() {
+    if (phone) {
+      if (!usb) { say("Buscando el celular por USB…"); await autoLink().catch(() => {}); }
+      remoteTake = Boolean(usb);
+      if (remoteTake) {
+        // El celular tarda un poco en arrancar; no importa: la alineación por el sonido lo corrige
+        const reply = await usbCall("/start").catch(() => ({ ok: false, error: "El programa no respondió." }));
+        if (!reply.ok) { remoteTake = false; say(reply.error); render(); return; }
+      }
+      startLayer();
+      if (withCountIn()) window.Learn.countIn();
+      render();
+      return;
+    }
     const type = mp4Type();
     const fromCanvas = Boolean(composite);
     // Con 0, el lienzo solo entrega un cuadro cuando se le pide (al llegar uno de la cámara)
@@ -536,6 +722,7 @@ window.Recorder = (() => {
     recorder.start(CHUNK_MS);
     startedAt = performance.now();
     say("");
+    if (withCountIn()) window.Learn.countIn();
   }
 
   function startLayer() {
@@ -555,11 +742,15 @@ window.Recorder = (() => {
     recorder.onerror = () => { if (isRecording()) recorder.stop(); };
     recorder.start(CHUNK_MS);
     startedAt = performance.now();
-    say("Grabando el juego. Toca con el celular grabando.");
+    say(remoteTake ? "Grabando en el celular y el juego aquí." : "Grabando el juego. Toca con el celular grabando.");
   }
 
   function stop() {
+    window.Learn.cancelCount();
+    // Con un video ya grabado la canción no sigue sonando después de Detener
+    if (reuseVideo && window.Preview.learn.isPlaying()) window.Preview.learn.pause();
     if (isRecording()) recorder.stop();
+    if (remoteTake && isOn()) usbStopping = usbCall("/stop").catch(() => ({ ok: false, error: "El programa no respondió." }));
   }
 
   /* Si se cierra la pantalla grabando, el video se guarda igual */
@@ -591,7 +782,16 @@ window.Recorder = (() => {
       $("lnCamTab").setAttribute("aria-expanded", String(!hidden));
     });
     $("lnRecCamera").addEventListener("change", () => { loadSync(); syncOverlayUi(); restart(); render(); });
-    $("lnRecImport").addEventListener("change", () => importPhone($("lnRecImport").files[0]));
+    $("lnRecImport").addEventListener("change", () => {
+      const file = $("lnRecImport").files[0];
+      if (reusePicking) { reusePicking = false; $("lnRecImport").value = ""; if (file) reuseFile(file); return; }
+      importPhone(file);
+    });
+    $("lnPhoneReuse").addEventListener("click", listPhoneVideos);
+    $("lnRecImportLabel").addEventListener("click", importFromPhone);
+    $("lnPhoneLink").addEventListener("click", linkPhone);
+    $("lnPhoneMirror").addEventListener("click", mirrorPhone);
+    try { const turn = localStorage.getItem(TURN_KEY); if (turn) $("lnPhoneTurn").value = turn; } catch {}
     $("lnRecSync").addEventListener("input", saveSync);
     // Si se cambia de pestaña o se minimiza, el navegador deja de dibujar y el video se congela
     document.addEventListener("visibilitychange", () => {

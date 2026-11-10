@@ -99,7 +99,7 @@ window.Library = (() => {
 
   function sortedSongs() {
     const words = $("libFilter").value.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = songs.filter(s => words.every(w => `${songName(s)} ${s.artist}`.toLowerCase().includes(w)));
+    const found = songs.filter(s => words.every(w => `${songName(s)} ${s.artist} ${parse(s.settings).album || ""}`.toLowerCase().includes(w)));
     const sort = SORTS[$("libSort").value] || SORTS.recent;
     return found.map((s, i) => [s, i]).sort(([a, i], [b, j]) => sort(a, b) || i - j).map(([s]) => s);
   }
@@ -108,6 +108,8 @@ window.Library = (() => {
     const settings = parse(song.settings);
     const parts = [];
     if (song.artist) parts.push(song.artist);
+    // El álbum distingue las versiones de una misma canción (en vivo, unplugged, remasterizada…)
+    if (settings.album && settings.album !== "Custom") parts.push(settings.year ? `${settings.album} (${settings.year})` : settings.album);
     parts.push(song.audioName ? "con audio" : "sin audio");
     if (settings.offset) parts.push(`desfase ${offsetText(settings.offset)}`);
     return parts.join(" · ");
