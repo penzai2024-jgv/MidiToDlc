@@ -1733,6 +1733,15 @@ window.Learn = (() => {
       api().play();
       return true;
     },
+    // Lo mismo desde otro punto (para seguir un video donde se repitió o se saltó una parte)
+    playAt: (pos) => {
+      if (!open) return false;
+      cancelCount();
+      $("lnResult").hidden = true;
+      restart(Math.max(0, pos));
+      api().play();
+      return true;
+    },
     setTransparent: (on) => { transparent = on; },
     getState: () => ({ best, tab: lastTabKey, records, history, adaptive, level: levelChoice, last: lastRuns }),
     setState: (state) => {

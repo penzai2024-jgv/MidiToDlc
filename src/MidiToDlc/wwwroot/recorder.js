@@ -591,14 +591,22 @@ window.Recorder = (() => {
   }
 
   /* Graba la tab de la canción entera, desde el principio; al terminar (o al pulsar Detener) se mezcla con el video */
-  function layOver(videoId) {
+  async function layOver(videoId) {
     if (!phone) turnOnPhone(false);
     if (!phone) return;
     const learn = window.Preview.learn;
     if (learn.rate && learn.rate() !== 1) say("Ojo: la velocidad no está al 100 %; el sonido no va a coincidir con tu video.");
+    // Dónde cae cada parte del video en la canción (si repetiste o saltaste partes, hay varios tramos)
+    say("Buscando dónde cae tu video dentro de la canción…");
+    const songId = window.Library?.currentId?.();
+    const found = songId
+      ? await (await fetch("/api/video/segments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ phone: videoId, song: songId }) })).json().catch(() => ({ ok: false }))
+      : { ok: false };
+    const parts = found.ok ? found.segments : [];
     reuseVideo = videoId;
     remoteTake = false;
     startLayer();
+    if (parts.length > 1) { followParts(parts); render(); return; }
     window.Learn.playFromStart();
     say("Grabando la tab desde el inicio de la canción. Si tu video era de una parte, pulsa Detener cuando pase esa parte.");
     let started = false;
@@ -608,6 +616,32 @@ window.Recorder = (() => {
       else if (started) { clearInterval(watch); stop(); }
     }, POLL_MS);
     render();
+  }
+
+  /* Graba la tab siguiendo el video: en cada tramo salta al punto de la canción que se oye en el video */
+  function followParts(parts) {
+    const learn = window.Preview.learn;
+    const t0 = performance.now();
+    const last = parts[parts.length - 1];
+    const total = last.phone + last.length;
+    let current = -1;
+    say(`Tu video tiene ${parts.length} tramos (repetiste o saltaste partes); la tab los sigue. Se detiene sola al final.`);
+    const step = () => {
+      if (!isRecording()) return;
+      const now = (performance.now() - t0) / 1000;
+      if (now >= total) { stop(); return; }
+      let i = Math.max(current, 0);
+      while (i + 1 < parts.length && now >= parts[i + 1].phone) i++;
+      const songPos = parts[i].song + (now - parts[i].phone);
+      if (songPos < 0) {
+        if (learn.isPlaying()) learn.pause();      // en el video la canción aún no empieza
+      } else if (i !== current || !learn.isPlaying()) {
+        current = i;
+        window.Learn.playAt(songPos);
+      }
+      setTimeout(step, 50);
+    };
+    step();
   }
 
   /* Importar: con el celular por cable trae solo su último video; sin cable, se elige el archivo a mano */

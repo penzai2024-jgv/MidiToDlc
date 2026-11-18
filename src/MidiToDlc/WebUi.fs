@@ -607,6 +607,23 @@ let private videoMerge (ctx: HttpContext) : Task<IResult> =
             return Results.Ok {| error = e.Message |}
     }
 
+/// Los tramos del video del celular dentro de la canción (para un video ya grabado, con partes repetidas)
+let private videoSegments (ctx: HttpContext) : Task<IResult> =
+    task {
+        use! doc = Text.Json.JsonDocument.ParseAsync ctx.Request.Body
+        let text (key: string) = match doc.RootElement.TryGetProperty key with | true, v -> v.GetString() | _ -> ""
+        try
+            let audio =
+                Library.tryFind (text "song")
+                |> Option.bind (fun s -> Library.assetPath s "audio")
+                |> Option.filter File.Exists
+                |> Option.defaultWith (fun () -> failwith "La canción no tiene audio: sin él no puedo ubicar tu video.")
+            let! found = Task.Run(fun () -> PhoneVideo.segments audio (text "phone"))
+            return Results.Ok {| ok = true; segments = found |> List.map (fun s -> {| phone = s.Phone; song = s.Song; length = s.Length |}) |}
+        with e ->
+            return Results.Ok {| ok = false; error = e.Message |}
+    }
+
 let private videoJob (ctx: HttpContext) : IResult =
     match PhoneVideo.job (string ctx.Request.RouteValues["id"]) with
     | Some j ->
@@ -684,6 +701,7 @@ let run (port: int) (openBrowser: bool) =
     app.MapGet("/api/phone/usb/fetch/{id}", Func<HttpContext, IResult>(usbFetch)) |> ignore
     app.MapPost("/api/phone/usb/mirror", Func<HttpContext, IResult>(fun ctx -> usbResult (PhoneAdb.mirror (string ctx.Request.Query["orientation"])))) |> ignore
     app.MapPost("/api/video/merge", Func<HttpContext, Task<IResult>>(videoMerge)) |> ignore
+    app.MapPost("/api/video/segments", Func<HttpContext, Task<IResult>>(videoSegments)) |> ignore
     app.MapGet("/api/video/merge/{id}", Func<HttpContext, IResult>(videoJob)) |> ignore
     app.MapPost("/api/video/merge/{id}/reveal", Func<HttpContext, IResult>(videoReveal)) |> ignore
 
