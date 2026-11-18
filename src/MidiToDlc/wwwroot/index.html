@@ -147,6 +147,9 @@
   .switch:checked::before { transform: translateX(16px); background: #111; }
   .arr:not(.on) .arr-pick, .arr:not(.on) .strings { opacity: .45; }
   .arr .arr-pick label.f { display: none; }
+  .std-pick { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; cursor: pointer; }
+  .std-pick small { flex-basis: 100%; color: var(--muted, #999); padding-left: 24px; }
+  .std-btn { margin-left: 8px; white-space: nowrap; }
 
   .strings { display: grid; gap: 3px; }
   .str { display: grid; grid-template-columns: 22px 26px 1fr; align-items: center; gap: 6px; height: 12px; }
@@ -523,8 +526,26 @@
     #pvScore svg * { fill: #000 !important; }
     #pvScore svg [stroke]:not([stroke=none]) { stroke: #000 !important; }
     #pvScore .abcjs-playing, #pvScore .abcjs-playing path { fill: #000 !important; stroke: none !important; }
+    /* Con «Imprimir tab» sale la tablatura en vez de la partitura */
+    body.print-tab #pvScore, body.print-tab #pvScore * { visibility: hidden !important; }
+    body.print-tab #tabPrint { display: block; visibility: visible; position: absolute; left: 0; top: 0; width: 100%; }
+    body.print-tab #tabPrint * { visibility: visible; }
   }
+  #tabPrint { display: none; color: #000; background: #fff; font-family: var(--ui); }
+  .tp-head h1 { margin: 0 0 2px; font: 700 18pt var(--display); color: #000; }
+  .tp-head p { margin: 0 0 10pt; font-size: 9.5pt; color: #333; }
+  .tp-line { display: block; width: 100%; height: auto; margin-bottom: 6pt; break-inside: avoid; page-break-inside: avoid; }
+  .tp-string { stroke: #888; stroke-width: .8; }
+  .tp-bar { stroke: #000; stroke-width: 1; }
+  .tp-bar.end { stroke-width: 3; }
+  .tp-name { font: 600 10px var(--ui); fill: #555; text-anchor: end; }
+  .tp-num { font: 600 9px var(--ui); fill: #666; }
+  .tp-section { font: 700 10px var(--ui); fill: #000; }
+  .tp-gap { fill: #fff; }
+  .tp-fret { font: 700 11px var(--mono); fill: #000; text-anchor: middle; }
+  .tp-lyric { font: italic 9px var(--ui); fill: #777; }
 </style>
+<link rel="stylesheet" href="study.css">
 </head>
 <body>
 <header class="top">
@@ -652,7 +673,10 @@
     <section class="block" id="previewBlock" aria-labelledby="h-preview" hidden>
       <div class="lib-head">
         <h2 id="h-preview">Vista previa</h2>
-        <button type="button" id="learnOpen" class="btn go learn-open" disabled>Aprende la canción</button>
+        <div class="lib-head-actions">
+          <button type="button" id="studyOpen" class="btn ghost study-open" disabled title="Una ruta de 8 misiones para aprender la canción y memorizarla">Estudiar tema</button>
+          <button type="button" id="learnOpen" class="btn go learn-open" disabled>Aprende la canción</button>
+        </div>
       </div>
       <p class="intro">Escucha y revisa la canción antes de exportarla. El desfase que dejes aquí es el mismo de arriba y es el que llevará la canción al crearla.</p>
 
@@ -714,6 +738,7 @@
             <div class="now-notes" id="pvTabNowNotes">–</div>
           </div>
           <span class="hint" id="pvTabInfo"></span>
+          <button type="button" class="ghost std-btn" id="pvStd" hidden></button>
         </div>
         <canvas id="pvTabCanvas" class="tab-canvas" height="230" role="img" aria-label="Tablatura: cuerda y traste de cada nota"></canvas>
         <div id="pvPosTab"></div>
@@ -819,6 +844,8 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>Acordes</span></button>
           <button type="button" class="tool" id="barPrint" title="Imprimir la partitura (P)" disabled>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/></svg><span>Imprimir</span></button>
+          <button type="button" class="tool" id="barPrintTab" title="Imprimir la tablatura del arreglo que ves" disabled>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M3 10h18M3 14h18M3 18h18"/><path d="M8 4v16"/></svg><span>Imprimir tab</span></button>
         </div>
         <div class="bar-seek">
           <div class="bar-chord" id="barChord" title="Estimado con las notas de las pistas que suenan" hidden>–</div>
@@ -973,6 +1000,7 @@
 
   <div class="ln-panel" id="lnStart">
     <h2>Aprende la canción</h2>
+    <p class="ln-mission" id="lnMission" hidden></p>
     <label class="f">¿Qué instrumento vas a practicar?</label>
     <div class="ln-arrs" id="lnArrs"></div>
     <p class="hint" id="lnTuning"></p>
@@ -1021,15 +1049,40 @@
       <button type="button" id="lnWeak" class="btn ghost" hidden></button>
       <button type="button" id="lnAdjust" class="btn ghost" hidden></button>
       <button type="button" id="lnChange" class="btn ghost">Cambiar instrumento</button>
+      <button type="button" id="lnStudyBack" class="btn ghost" hidden>Volver a la ruta</button>
     </div>
   </div>
 </div>
+
+<div class="study" id="study" role="dialog" aria-modal="true" aria-labelledby="stTitle" hidden>
+  <header class="st-head">
+    <div class="st-title"><h2 id="stTitle">Estudiar tema</h2><p id="stSong"></p></div>
+    <div class="st-stats">
+      <div><b id="stXp">0</b>XP</div>
+      <div><b id="stLevel">1</b>Nivel</div>
+      <div><b id="stStreak">0</b>Racha de repasos</div>
+    </div>
+    <label class="st-arr">Instrumento <select id="stArr"></select></label>
+    <button type="button" class="btn mini" id="stClose">Salir (Esc)</button>
+  </header>
+  <div class="st-badges" id="stBadges" aria-label="Insignias"></div>
+  <div class="st-body">
+    <ol class="st-path" id="stPath" aria-label="Las 8 misiones"></ol>
+    <section class="st-stage" id="stStage" aria-live="polite"></section>
+  </div>
+  <div class="st-toast" id="stToast" role="status"></div>
+</div>
+
+<div id="tabPrint" aria-hidden="true"></div>
 
 <script src="vendor/abcjs-basic-min.js" defer></script>
 <script src="vendor/spessasynth_lib.min.js" defer></script>
 <script src="sampler.js" defer></script>
 <script src="pitch.js" defer></script>
 <script src="learn.js" defer></script>
+<script src="study.js" defer></script>
+<script src="study-tools.js" defer></script>
+<script src="tabprint.js" defer></script>
 <script src="recorder.js" defer></script>
 <script src="score.js" defer></script>
 <script src="preview.js" defer></script>
@@ -1079,7 +1132,7 @@ function addCustomTuning(key) {
 
 function renderArrs() {
   const prev = Object.fromEntries(ARRS.map(a => [a.key, {
-    on: $("use-" + a.key)?.checked, tuning: $("tuning-" + a.key)?.value,
+    on: $("use-" + a.key)?.checked, tuning: $("tuning-" + a.key)?.value, std: $("std-" + a.key)?.checked,
   }]));
   const opts = parts.length
     ? parts.map(p => `<option value="${p.file}|${esc(p.id)}">${esc(p.label)}</option>`).join("")
@@ -1097,10 +1150,17 @@ function renderArrs() {
       <div class="arr-pick"><label class="f" for="tuning-${a.key}">Afinación</label>
         <select id="tuning-${a.key}" aria-label="Afinación de ${a.name}">${tuningOpts}</select></div>
       <div class="tuning-view" id="view-${a.key}"></div>
+      ${a.key === "bass" ? `<label class="std-pick" id="stdWrap-${a.key}" hidden>
+        <input type="checkbox" id="std-${a.key}"> Tocar en estándar de 4 cuerdas (E A D G)
+        <small>Misma altura real; lo que no cabe en el mástil sube o baja una octava.</small></label>` : ""}
     </div>`).join("");
 
   ARRS.forEach(a => {
     if (prev[a.key].tuning) $("tuning-" + a.key).value = prev[a.key].tuning;
+    if ($("std-" + a.key)) {
+      $("std-" + a.key).checked = !!prev[a.key].std;
+      $("std-" + a.key).addEventListener("change", syncArrs);
+    }
     $("use-" + a.key).checked = !!prev[a.key].on && parts.length > 0;
     $("use-" + a.key).addEventListener("change", syncArrs);
     $("part-" + a.key).addEventListener("change", () => { $("use-" + a.key).checked = true; syncArrs(); });
@@ -1109,12 +1169,28 @@ function renderArrs() {
   syncArrs();
 }
 
+/* Pasar el bajo a estándar: se ofrece cuando viene en otra afinación (los de 5 cuerdas llegan como B E A D) */
+function canStandard(key) {
+  return key === "bass" && $("tuning-" + key).value !== "e-standard";
+}
+function standardOn(key) {
+  return !!$("std-" + key)?.checked;
+}
+function setStandard(key, on) {
+  if (!$("std-" + key)) return;
+  $("std-" + key).checked = on;
+  // Como si se marcara a mano: así también se guarda en la biblioteca
+  $("std-" + key).dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 function syncArrs() {
   const on = [];
   ARRS.forEach(a => {
     const use = $("use-" + a.key).checked;
     $("arr-" + a.key).classList.toggle("on", use);
-    $("view-" + a.key).innerHTML = stringsHtml(a.key, $("tuning-" + a.key).value);
+    const std = standardOn(a.key);
+    if ($("stdWrap-" + a.key)) $("stdWrap-" + a.key).hidden = !canStandard(a.key) && !std;
+    $("view-" + a.key).innerHTML = stringsHtml(a.key, std ? "e-standard" : $("tuning-" + a.key).value);
     if (use) on.push(a);
   });
   window.Preview?.arrangementsChanged();
@@ -1365,7 +1441,7 @@ $("auto").addEventListener("click", async () => {
 function currentArrangements() {
   return ARRS.filter(a => $("use-" + a.key).checked && $("part-" + a.key).value).map(a => {
     const [file, part] = $("part-" + a.key).value.split("|");
-    return { file: Number(file), part, instrument: a.key, tuning: $("tuning-" + a.key).value };
+    return { file: Number(file), part, instrument: a.key, tuning: $("tuning-" + a.key).value, standard: standardOn(a.key) };
   });
 }
 

@@ -1061,6 +1061,7 @@ window.Preview = (() => {
       el(id).title = `${i ? "Silenciar" : "Solo"}${t ? ": " + t.name : ""} (${i ? "M" : "Alt+M"})`;
     });
     el("barPrint").disabled = view !== "score";
+    el("barPrintTab").disabled = !currentArr?.notes.length;
     el("barChord").hidden = !chordsOn;
     if (chordsOn) {
       const ms = (position() - offsetS()) * 1000;
@@ -1152,6 +1153,10 @@ window.Preview = (() => {
     el("barMetro").addEventListener("click", () => { metronome = setToggle("barMetro", !metronome); });
     el("barChords").addEventListener("click", () => { chordsOn = setToggle("barChords", !chordsOn); draw(); });
     el("barPrint").addEventListener("click", () => window.print());
+    el("barPrintTab").addEventListener("click", () => window.TabPrint.print());
+    el("pvStd").addEventListener("click", () => {
+      if (currentArr) window.setStandard?.(currentArr.key, !currentArr.playable);
+    });
     document.addEventListener("keydown", onShortcut);
   }
 
@@ -1321,6 +1326,7 @@ window.Preview = (() => {
     const all = [...list, ...extras];
     allTabs = all;
     el("learnOpen").disabled = !all.length;
+    el("studyOpen").disabled = !all.length;
     posKey = null;
     const wanted = pending?.tab ?? currentArr?.key;
     const keep = all.find(a => a.key === wanted);
@@ -1461,8 +1467,14 @@ window.Preview = (() => {
       info.textContent = `${a.partName}: ${out} de ${a.midiNotes} notas` +
         (lost > 0 ? ` (${lost} no entran, sobre todo por acordes de más notas de las que se pueden tocar)` : "") +
         (a.octaveDown ? " · se bajó una octava" : "") +
+        (a.playable ? ` · en estándar E A D G${a.moved ? ` (${a.moved} notas cambiaron de octava para caber)` : ""}` : "") +
         (a.track ? " · solo para revisar, no se exporta" : "");
     }
+    // Botón para pasar el bajo a estándar de 4 cuerdas, o volver a su afinación
+    const std = el("pvStd");
+    const offer = a && !a.track && (a.playable || window.canStandard?.(a.key));
+    std.hidden = !offer;
+    if (offer) std.textContent = a.playable ? "Volver a la afinación original" : "Pasar a estándar 4 cuerdas";
     reschedule();
   }
 
@@ -1603,6 +1615,7 @@ window.Preview = (() => {
   /* Lo que usa "Aprende la canción" */
   const learn = {
     tabs: () => allTabs,
+    currentTab: () => currentArr,
     beats: () => beats,
     offsetS, position, duration, play, pause, seek, setRate, setSourceMode, noteName, latinName,
     resume: () => start(pausedPos),   // sin cuenta regresiva ni cargas: ya venía sonando

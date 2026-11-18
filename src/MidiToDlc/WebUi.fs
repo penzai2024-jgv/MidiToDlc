@@ -101,7 +101,7 @@ let rec private errorMessages (ex: exn) =
     [ yield ex.Message
       if not (isNull ex.InnerException) then yield! errorMessages ex.InnerException ]
 
-/// Lee la lista de pistas que manda la página: [{ file, part, instrument, tuning }].
+/// Lee la lista de pistas que manda la página: [{ file, part, instrument, tuning, standard? }].
 let private parseArrangements (json: string) (midiPaths: string list) : DlcBuilder.ArrangementRequest list =
     use doc = Text.Json.JsonDocument.Parse(json)
     [ for el in doc.RootElement.EnumerateArray() do
@@ -113,12 +113,18 @@ let private parseArrangements (json: string) (midiPaths: string list) : DlcBuild
 
           let fileIndex = match Int32.TryParse(str "file") with | true, i -> i | _ -> 0
           let instrument = parseInstrument (str "instrument")
+          let standard =
+              match el.TryGetProperty("standard") with
+              | true, v -> v.ValueKind = Text.Json.JsonValueKind.True
+              | _ -> false
 
           yield
               { MidiPath = midiPaths[min fileIndex (midiPaths.Length - 1)]
                 PartId = Some(str "part") |> Option.filter ((<>) "")
                 Instrument = instrument
-                Tuning = tryFindPreset (str "tuning") |> Option.defaultValue (Array.zeroCreate 6) } ]
+                // "standard": se toca en E A D G aunque la canción venga en otra afinación
+                Tuning = (if standard then Array.zeroCreate 6 else tryFindPreset (str "tuning") |> Option.defaultValue (Array.zeroCreate 6))
+                Playable = standard } ]
 
 /// Digita las pistas marcadas igual que al exportar, sin crear nada, para mostrar la tablatura.
 let private preview (ctx: HttpContext) : Task<IResult> =
@@ -136,9 +142,11 @@ let private preview (ctx: HttpContext) : Task<IResult> =
                            arrangements =
                             parseArrangements (field form "arrangements" "[]") midiPaths
                             |> List.map (fun arr ->
-                                let part, octaveDown, events = DlcBuilder.fretPart songs[arr.MidiPath] arr
+                                let part, octaveDown, moved, events = DlcBuilder.fretPart songs[arr.MidiPath] arr
                                 {| partName = part.Name
                                    octaveDown = octaveDown
+                                   moved = moved
+                                   playable = arr.Playable
                                    midiNotes = part.Notes.Length
                                    openStrings = openStrings arr.Instrument arr.Tuning
                                    // [inicio ms, duración ms, cuerda, traste, tono]

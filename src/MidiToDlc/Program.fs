@@ -87,7 +87,8 @@ let private create (opts: Map<string, string>) =
             { MidiPath = get midiOpt |> Option.defaultWith (fun () -> require "midi")
               PartId = (if part = "auto" || part = "true" then None else Some part)
               Instrument = instrument
-              Tuning = tuning (if instrument = Bass && opts.ContainsKey "afinacion-bajo" then "afinacion-bajo" else "afinacion") })
+              Tuning = tuning (if instrument = Bass && opts.ContainsKey "afinacion-bajo" then "afinacion-bajo" else "afinacion")
+              Playable = false })
 
     let arrangements =
         match List.choose id [ arrangement Lead "lead" "midi-lead"; arrangement Rhythm "rhythm" "midi-rhythm"; arrangement Bass "bajo" "midi-bajo" ] with
@@ -96,7 +97,8 @@ let private create (opts: Map<string, string>) =
                 { MidiPath = require "midi"
                   PartId = get "pista"
                   Instrument = get "instrumento" |> Option.map parseInstrument |> Option.defaultValue Lead
-                  Tuning = tuning "afinacion" }
+                  Tuning = tuning "afinacion"
+                  Playable = false }
             [ single ]
         | list -> list
 

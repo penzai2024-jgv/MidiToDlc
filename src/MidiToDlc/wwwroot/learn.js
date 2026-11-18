@@ -123,6 +123,12 @@ window.Learn = (() => {
   let seqIndex = -1;
   let lyrics = { songId: null, lines: [] };
   let lyricLine = -2, lyricSung = -1;
+  // Misión de "Estudiar tema": el tramo, la velocidad y qué ayudas se quitan; cada pasada se la califica Study
+  let mission = null;
+  let songGainBefore = null;
+  let pulseBeat = -1;
+  let stripBeforeMission = null;
+  const blindNow = () => !!mission?.noHighway;
 
   /* ---------- Datos ---------- */
   function buildGems(source) {
@@ -660,7 +666,7 @@ window.Learn = (() => {
 
   function updateHud(pos) {
     const gem = nextGem(pos);
-    $("lnExpected").textContent = gem ? namesOf(gem.pitches) : "—";
+    $("lnExpected").textContent = gem && !blindNow() ? namesOf(gem.pitches) : "—";
     chordSoon = gems.some(g => g.pitches.length > 1 && Math.abs(g.t - pos) < 0.5);
     if (heard != null) {
       const p = Math.round(heard);
@@ -705,7 +711,11 @@ window.Learn = (() => {
     const view = layout($("lnCanvas"));
     const count = tab.openStrings.length;
     drawBackground(view.g, view);
-    if (viewMode !== "camTab") {
+    if (blindNow()) {
+      // A ciegas: solo el pulso y el mástil, sin las notas que vienen
+      drawBeats(view.g, view, pos);
+      drawNeck(view.g, view, pos, dt, count);
+    } else if (viewMode !== "camTab") {
       drawAnchors(view.g, view, pos);
       drawBeats(view.g, view, pos);
       drawGems(view.g, view, pos, count);
@@ -713,6 +723,7 @@ window.Learn = (() => {
       drawHolds(view.g, view, pos, count);
       drawHints(view.g, view, pos, count);
     }
+    if (mission?.pulse) clickPulse(pos, ctx);
     drawProgress(view.g, view, pos);
     if (!$("lnTabCanvas").hidden) api().drawTab($("lnTabCanvas"), tab, pos);
     if (!$("lnTuner").hidden) updateTuner(now);
@@ -903,6 +914,7 @@ window.Learn = (() => {
 
   function seekTo(pos) {
     pos = Math.max(0, Math.min(pos, lastEnd));
+    if (mission && loop) pos = Math.max(loopStart(), Math.min(pos, loop.to));   // la misión no suelta su tramo
     stopWaiting();
     finished = false;
     wholeRun = false;
@@ -973,6 +985,7 @@ window.Learn = (() => {
   }
 
   function toggleLoop() {
+    if (mission) return;
     if (loop) {
       const pos = api().position();
       clearLoop();
@@ -988,6 +1001,7 @@ window.Learn = (() => {
 
   function endPass() {
     const score = judge ? scoreOf(judge.stats) : null;
+    if (mission) { missionPass(score); return; }
     if (score != null) {
       loop.last = score;
       const speed = Math.round(api().rate() * 100);
@@ -1010,6 +1024,93 @@ window.Learn = (() => {
     if (!loop) return;
     $("lnLoopRange").textContent = `${formatTime(loop.from)} – ${formatTime(loop.to)}`;
     $("lnLoopPass").textContent = `Vuelta ${loop.pass}` + (loop.last == null ? "" : ` · última ${loop.last}%`);
+  }
+
+  /* ---------- Misión de "Estudiar tema" ---------- */
+  function setRatePercent(percent) {
+    api().setRate(percent);
+    $("lnRate").value = String(percent);
+  }
+
+  function applyMission() {
+    if (mission.speed) setRatePercent(mission.speed);
+    if (mission.noHighway) {
+      if (stripBeforeMission == null) stripBeforeMission = stripOn();
+      $("lnTabCanvas").hidden = true;
+      $("lnSeq").hidden = true;
+      $("lnTabStripOn").disabled = true;
+      $("lnSeqOn").disabled = true;
+    }
+    if (mission.noSong && songGainBefore == null) {
+      const out = api().songOutput();
+      songGainBefore = out.gain.value;
+      out.gain.value = 0;
+    }
+    pulseBeat = -1;
+    setLoop(mission.from, mission.to);
+  }
+
+  function leaveMission() {
+    if (songGainBefore != null) api().songOutput().gain.value = songGainBefore;
+    if (stripBeforeMission != null) $("lnTabCanvas").hidden = !stripBeforeMission;
+    songGainBefore = null;
+    stripBeforeMission = null;
+    $("lnTabStripOn").disabled = false;
+    $("lnSeqOn").disabled = false;
+    $("lnMission").hidden = true;
+    $("lnStudyBack").hidden = true;
+    $("lnChange").hidden = false;
+    mission = null;
+  }
+
+  /* El metrónomo de la misión: un clic en cada tiempo, más agudo en el primero del compás */
+  function clickPulse(pos, ctx) {
+    const beats = api().beats();
+    const off = api().offsetS();
+    const at = (i) => beats[i][0] / 1000 + off;
+    if (!api().isPlaying() || !beats.length) { pulseBeat = -1; return; }
+    if (pulseBeat < 0 || at(pulseBeat) > pos) {
+      // Al empezar o al volver al inicio del tramo solo se ubica, sin sonar
+      const next = beats.findIndex((_, i) => at(i) > pos);
+      pulseBeat = next < 0 ? beats.length - 1 : next - 1;
+      if (pulseBeat < 0) pulseBeat = 0;
+      return;
+    }
+    let i = pulseBeat;
+    while (i + 1 < beats.length && at(i + 1) <= pos) i++;
+    if (i === pulseBeat) return;
+    pulseBeat = i;
+    countClick(ctx, !!beats[i][1]);
+  }
+
+  function missionPass(score) {
+    const speed = Math.round(api().rate() * 100);
+    const notes = gems.filter(g => g.t >= loop.from && g.t < loop.to)
+      .map(g => ({ t: g.t, judged: g.state === "hit" || g.state === "miss", ok: g.state === "hit" && !g.retried }));
+    const verdict = score == null
+      ? { text: "Con el micrófono apagado la pasada no se califica", kind: "off" }
+      : mission.onPass({ score, speed, notes, from: loop.from, to: loop.to, waited: judge.stats.waited > 0 }) || {};
+    loop.last = score;
+    if (verdict.speed) setRatePercent(verdict.speed);
+    if (verdict.done) { endMission(verdict); return; }
+    showFeedback(verdict.text || `${score}%`, verdict.kind || "good", PASS_MESSAGE_MS);
+    loop.pass++;
+    goToLoopStart();
+    updateLoopUi();
+  }
+
+  function endMission(verdict) {
+    api().pause();
+    hideFeedback();
+    finished = true;
+    $("lnResult").hidden = false;
+    $("lnWeak").hidden = true;
+    $("lnAdjust").hidden = true;
+    $("lnStars").textContent = verdict.stars || "";
+    $("lnSummary").textContent = verdict.title || "¡Misión cumplida!";
+    $("lnDetails").textContent = verdict.text || "";
+    $("lnRunNote").textContent = verdict.note || "";
+    $("lnStudyBack").focus();
   }
 
   /* El pedazo con más errores, para sugerir repetirlo */
@@ -1366,6 +1467,7 @@ window.Learn = (() => {
     $("lnTitle").textContent = `${$("title").value || "Canción"} · ${tab.name}`;
     if (tab.track || api().trackOf(tab)) api().setTrackMuted(tab.trackId, $("lnMute").checked);
     restart();
+    if (mission) applyMission();
     await api().play();
   }
 
@@ -1451,7 +1553,13 @@ window.Learn = (() => {
     $("lnLyricsOn").checked = readFlag(LYRICS_KEY, true);
     loadLyrics();
     $("lnLevel").value = levelChoice;
+    $("lnMission").hidden = !mission;
+    $("lnMission").textContent = mission?.title || "";
+    $("lnStudyBack").hidden = !mission;
+    $("lnChange").hidden = !!mission;
     fillArrangements();
+    const wanted = mission && api().tabs().find(t => t.key === mission.tabKey);
+    if (wanted) selectTab(wanted);
     showSequence(readFlag(SEQ_KEY, false));
     lastFrame = performance.now();
     if (!tab) return;
@@ -1461,6 +1569,8 @@ window.Learn = (() => {
   }
 
   function close() {
+    const ended = mission;
+    if (mission) leaveMission();
     open = false;
     cancelAnimationFrame(frameId);
     const p = api();
@@ -1479,7 +1589,8 @@ window.Learn = (() => {
     p.setRate(Math.round(saved.rate * 100));
     p.setSourceMode(saved.source);
     if (tab) p.setTrackMuted(tab.trackId, saved.muted.includes(tab.trackId));
-    $("learnOpen").focus();
+    if (ended) ended.onExit?.();
+    else $("learnOpen").focus();
   }
 
   function readLatency() {
@@ -1674,6 +1785,7 @@ window.Learn = (() => {
       $("lnAdjust").textContent = "Compensado: aplica desde la próxima vez";
     });
     $("lnLoop").addEventListener("click", toggleLoop);
+    $("lnStudyBack").addEventListener("click", close);
     $("lnWait").addEventListener("change", () => {
       writeFlag(WAIT_KEY, $("lnWait").checked);
       if (waiting && !$("lnWait").checked) {
@@ -1708,7 +1820,7 @@ window.Learn = (() => {
       if (!drag) return;
       const { a } = drag, b = canvasX(ev);
       drag = null;
-      if (Math.abs(b - a) < DRAG_MIN_PX) seekTo(barTime(b));
+      if (mission || Math.abs(b - a) < DRAG_MIN_PX) seekTo(barTime(b));
       else setLoop(barTime(Math.min(a, b)), barTime(Math.max(a, b)));
     });
     canvas.addEventListener("pointercancel", () => { drag = null; });
@@ -1743,8 +1855,16 @@ window.Learn = (() => {
       return true;
     },
     setTransparent: (on) => { transparent = on; },
-    getState: () => ({ best, tab: lastTabKey, records, history, adaptive, level: levelChoice, last: lastRuns }),
+    /* Abre la práctica con una misión de Estudiar tema: { tabKey, title, from, to, speed, noHighway, noSong, pulse, onPass, onExit } */
+    startMission: (m) => {
+      if (open || !api().tabs().length) return false;
+      mission = m;
+      openLearn();
+      return true;
+    },
+    getState: () => ({ best, tab: lastTabKey, records, history, adaptive, level: levelChoice, last: lastRuns, study: window.Study?.getState() }),
     setState: (state) => {
+      window.Study?.setState(state?.study);
       best = state?.best || {};
       lastTabKey = state?.tab ?? null;
       records = state?.records || {};

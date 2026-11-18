@@ -16,7 +16,10 @@ type ArrangementRequest =
     { MidiPath: string
       PartId: string option
       Instrument: Instrument
-      Tuning: int16 array }
+      Tuning: int16 array
+      /// Pasada a la afinación estándar: se olvidan las cuerdas originales del .psarc
+      /// y lo que no cabe en el mástil se mueve de octava para que se pueda tocar
+      Playable: bool }
 
 type Request =
     { /// Pistas a crear. La rejilla de compases se toma del MIDI de la primera.
@@ -135,6 +138,19 @@ type private PreparedArrangement =
       Label: string
       IsMain: bool }
 
+/// Para la afinación estándar: sin las cuerdas del .psarc (eran de otra afinación o de un bajo de 5 cuerdas),
+/// y las notas por debajo de la cuerda más grave suben una octava (por encima del último traste, bajan).
+/// Devuelve también cuántas notas cambiaron de octava.
+let private playable (settings: FretAssigner.Settings) (notes: MidiReader.MidiNote array) =
+    let low = Array.min settings.OpenStrings
+    let high = Array.max settings.OpenStrings + settings.MaxFret
+    let rec fit pitch =
+        if pitch < low then fit (pitch + 12)
+        elif pitch > high then fit (pitch - 12)
+        else pitch
+    let moved = notes |> Array.filter (fun n -> fit n.Pitch <> n.Pitch) |> Array.length
+    notes |> Array.map (fun n -> { n with Pitch = fit n.Pitch; String = -1 }), moved
+
 /// Elige la pista y le asigna cuerda y traste. Lo usan el paquete y la vista previa, para que muestren lo mismo.
 /// Devuelve también si se bajó una octava.
 let fretPart (song: MidiReader.MidiSong) (arr: ArrangementRequest) =
@@ -152,12 +168,15 @@ let fretPart (song: MidiReader.MidiSong) (arr: ArrangementRequest) =
           MaxFret = (if arr.Instrument = Bass then 20 else 22)
           ChordWindowMs = 30.0 }
 
-    part, octaveDown, FretAssigner.assign settings notes
+    let notes, moved = if arr.Playable then playable settings notes else notes, 0
+    part, octaveDown, moved, FretAssigner.assign settings notes
 
 let private prepare (songs: Map<string, MidiReader.MidiSong>) (say: string -> unit) (index: int) (arr: ArrangementRequest) =
-    let part, octaveDown, events = fretPart songs[arr.MidiPath] arr
+    let part, octaveDown, moved, events = fretPart songs[arr.MidiPath] arr
     if octaveDown then
         say $"La pista \"%s{part.Name}\" parece escrita una octava arriba: se baja una octava para el bajo."
+    if moved > 0 then
+        say $"Afinación estándar: %d{moved} notas de \"%s{part.Name}\" no cabían en el mástil y se movieron una octava."
     if events.IsEmpty then failwith $"La pista \"%s{part.Name}\" no tiene notas que se puedan tocar."
     let chordCount = events |> List.filter (fun e -> e.IsChord) |> List.length
     say $"%s{instrumentName arr.Instrument}: pista \"%s{part.Name}\", %d{events.Length} eventos (%d{chordCount} acordes)."

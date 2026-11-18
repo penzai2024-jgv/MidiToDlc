@@ -200,6 +200,9 @@ window.Library = (() => {
       const badges = document.createElement("div");
       badges.className = "lib-badges";
       summary(song).instruments.forEach(n => badges.append(badge(n)));
+      // El recordatorio de Estudiar tema: repaso de hoy, atrasado o canción dominada
+      const review = window.Study?.reviewBadge(parse(song.settings).preview?.learn?.study);
+      if (review) badges.append(badge(review.text, review.cls));
       if (song.hasLyrics) badges.append(badge("Letra", "lyrics"));
       if (song.difficulty) {
         const level = levelOf(song.difficulty);
@@ -382,7 +385,10 @@ window.Library = (() => {
     if (!keepTitle) { $("title").value = ""; $("artist").value = ""; }
     $("album").value = "Custom"; $("year").value = new Date().getFullYear(); $("bpm").value = ""; $("dd").checked = true;
     $("version").value = "1.0"; $("artUrl").value = ""; $("lookupList").replaceChildren();
-    ARRS.forEach(a => { $("tuning-" + a.key).selectedIndex = 0; });
+    ARRS.forEach(a => {
+      $("tuning-" + a.key).selectedIndex = 0;
+      if ($("std-" + a.key)) $("std-" + a.key).checked = false;
+    });
     $("offset").value = 0;
     $("offset").dispatchEvent(new Event("input"));
   }
@@ -396,6 +402,8 @@ window.Library = (() => {
       if (arr.tuning) { addCustomTuning(arr.tuning); $("tuning-" + a.key).value = arr.tuning; }
       if (arr.part) $("part-" + a.key).value = arr.part;
       $("use-" + a.key).checked = arr.on && !!$("part-" + a.key).value;
+      const std = $("std-" + a.key);
+      if (std) std.checked = !!arr.std;
     });
     syncArrs();
     $("offset").value = saved.offset || 0;
@@ -409,6 +417,7 @@ window.Library = (() => {
       dd: $("dd").checked,
       arrangements: Object.fromEntries(ARRS.map(a => [a.key, {
         on: $("use-" + a.key).checked, part: $("part-" + a.key).value, tuning: $("tuning-" + a.key).value,
+        std: !!$("std-" + a.key)?.checked,
       }])),
       preview: window.Preview.getState(),
     };
