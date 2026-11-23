@@ -216,6 +216,28 @@
   .lib-tools[hidden] { display: none; }
   .lib-row.open { border-left: 3px solid var(--go); }
   .lookup { grid-column: 1 / -1; margin-top: 10px; }
+  .stems { grid-column: 1 / -1; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .stems[hidden] { display: none; }
+  .stems-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .stems-import { position: relative; cursor: pointer; }
+  .stems-import input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .stems-import:focus-within { outline: 2px solid var(--go); outline-offset: 2px; }
+  .stems-import.busy { opacity: .6; pointer-events: none; }
+  .stems-hint { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-3); max-width: 80ch; }
+  .stems-list:not(:empty) { display: grid; gap: 6px; margin-top: 10px; }
+  .stem-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: center; gap: 10px; }
+  .stem-file { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stems-info { margin: 8px 0 0; font-size: 13px; color: var(--ink-2); }
+  .stems-info:empty { display: none; }
+  .stems-info.warn { color: var(--warn); }
+  .stem-mix { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; flex-basis: 100%; }
+  .stem-mix[hidden] { display: none; }
+  .ln-settings-body.stem-mix { display: grid; flex-basis: auto; }
+  .stem-mix-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+  .stem-mix-name { min-width: 62px; }
+  .stem-mix-row input { width: 90px; }
+  .stem-mute[aria-pressed=true], .stem-no-bass[aria-pressed=true] { border-color: var(--go); color: var(--go); }
+  .stem-mix-row:has(.stem-mute[aria-pressed=true]) .stem-mix-name { text-decoration: line-through; color: var(--ink-3); }
   .lookup-list:not(:empty) { display: grid; gap: 6px; margin-top: 8px; }
   .lookup-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 10px; background: var(--ground); border: 1px solid var(--line); border-radius: 3px; }
   .lookup-row img { display: block; border-radius: 2px; }
@@ -440,6 +462,7 @@
   .pop-title { margin-bottom: 8px; font: 600 13px var(--display); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); }
   .pop-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .pop-row + .pop-row { margin-top: 8px; }
+  .pop-note { margin: 8px 0 0; font-size: 12px; color: var(--ink-3); max-width: 36ch; }
   .pop-track { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 3px 0 3px 8px; border-left: 3px solid var(--c); }
   .pop-track + .pop-track { margin-top: 4px; }
   .pop-track > button:first-child { appearance: none; min-width: 0; padding: 4px; background: none; border: 0; border-radius: 3px; color: var(--ink); font: 500 13.5px var(--ui); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
@@ -526,24 +549,7 @@
     #pvScore svg * { fill: #000 !important; }
     #pvScore svg [stroke]:not([stroke=none]) { stroke: #000 !important; }
     #pvScore .abcjs-playing, #pvScore .abcjs-playing path { fill: #000 !important; stroke: none !important; }
-    /* Con «Imprimir tab» sale la tablatura en vez de la partitura */
-    body.print-tab #pvScore, body.print-tab #pvScore * { visibility: hidden !important; }
-    body.print-tab #tabPrint { display: block; visibility: visible; position: absolute; left: 0; top: 0; width: 100%; }
-    body.print-tab #tabPrint * { visibility: visible; }
   }
-  #tabPrint { display: none; color: #000; background: #fff; font-family: var(--ui); }
-  .tp-head h1 { margin: 0 0 2px; font: 700 18pt var(--display); color: #000; }
-  .tp-head p { margin: 0 0 10pt; font-size: 9.5pt; color: #333; }
-  .tp-line { display: block; width: 100%; height: auto; margin-bottom: 6pt; break-inside: avoid; page-break-inside: avoid; }
-  .tp-string { stroke: #888; stroke-width: .8; }
-  .tp-bar { stroke: #000; stroke-width: 1; }
-  .tp-bar.end { stroke-width: 3; }
-  .tp-name { font: 600 10px var(--ui); fill: #555; text-anchor: end; }
-  .tp-num { font: 600 9px var(--ui); fill: #666; }
-  .tp-section { font: 700 10px var(--ui); fill: #000; }
-  .tp-gap { fill: #fff; }
-  .tp-fret { font: 700 11px var(--mono); fill: #000; text-anchor: middle; }
-  .tp-lyric { font: italic 9px var(--ui); fill: #777; }
 </style>
 <link rel="stylesheet" href="study.css">
 </head>
@@ -630,6 +636,20 @@
           <button type="button" id="lookup" class="btn mini">Buscar carátula y datos</button>
           <div class="lookup-list" id="lookupList"></div>
         </div>
+        <div class="stems" id="stemsBox" hidden>
+          <div class="stems-head">
+            <span class="f">Pistas separadas <span style="text-transform:none; font-weight:400; color:var(--ink-3)">(opcional)</span></span>
+            <button type="button" class="btn mini" id="stemsSeparate" hidden>Separar el audio de esta canción</button>
+            <label class="btn mini stems-import" id="stemsImport">
+              <input type="file" id="stemsFiles" accept=".mp3,.wav,.ogg,.flac" multiple>
+              <span id="stemsImportText">Importar pistas separadas</span>
+            </label>
+            <button type="button" class="btn mini" id="stemsRemove" hidden>Quitar pistas y volver al audio original</button>
+          </div>
+          <p class="stems-hint"><b>Separar el audio</b> saca la voz, la batería, el bajo, la guitarra y lo demás del audio que ya tiene la canción (el del DLC); tarda unos minutos. Si ya las separaste con StemKit, Moises o similar, impórtalas todas a la vez. Al reproducir suenan ellas en lugar del audio, y a cada una le puedes bajar el volumen.</p>
+          <div class="stems-list" id="stemsList"></div>
+          <p class="stems-info" id="stemsInfo" role="status"></p>
+        </div>
       </div>
     </section>
 
@@ -691,6 +711,7 @@
       <div class="mix">
         <label class="mix-item"><span>Audio</span><input type="range" id="pvAudioVol" min="0" max="100" value="80"></label>
         <label class="mix-item"><span>Notas</span><input type="range" id="pvNotesVol" min="0" max="100" value="60"></label>
+        <div class="stem-mix" id="pvStemMix" role="group" aria-label="Volumen de cada pista separada" hidden></div>
         <label class="check"><input type="checkbox" id="pvReal" checked><span>Instrumentos reales</span></label>
         <label class="check"><input type="checkbox" id="pvClick"><span>Clic en cada nota</span></label>
         <div class="nudge" role="group" aria-label="Ajustar el desfase">
@@ -816,6 +837,45 @@
             <button type="button" class="btn mini" id="loopClear">Quitar</button>
           </div>
         </div>
+        <div class="pop" id="popTone" hidden>
+          <div class="pop-title">Cambiar el tono de toda la canción</div>
+          <div class="pop-row">
+            <button type="button" class="btn mini" data-tone="-2">Un tono abajo</button>
+            <button type="button" class="btn mini" data-tone="-1">Medio tono abajo</button>
+            <button type="button" class="btn mini" data-tone="1">Medio tono arriba</button>
+            <button type="button" class="btn mini" data-tone="2">Un tono arriba</button>
+          </div>
+          <p class="pop-note">Se guarda como copia en tu biblioteca y suena solo el sintetizador.</p>
+        </div>
+        <div class="pop" id="popPrintTab" hidden>
+          <div class="pop-title">Imprimir tablatura</div>
+          <div class="pop-row">
+            <label for="tpSheets">Hojas</label>
+            <select id="tpSheets" aria-describedby="tpSheetsInfo">
+              <option value="auto">Auto (tamaño normal)</option>
+              <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+              <option value="4">4</option><option value="6">6</option>
+            </select>
+            <button type="button" class="btn mini" id="tpPrintGo">Imprimir</button>
+          </div>
+          <div class="pop-row">
+            <label for="tpSize">Número</label>
+            <select id="tpSize">
+              <option value="1">Normal</option><option value="1.3">Grande</option><option value="1.6">Muy grande</option>
+            </select>
+            <label for="tpPaper">Papel</label>
+            <select id="tpPaper">
+              <option value="letter">Carta</option><option value="a4">A4</option>
+            </select>
+          </div>
+          <div class="pop-row">
+            <label for="tpNames">Nota arriba</label>
+            <select id="tpNames">
+              <option value="off">No</option><option value="latin">Do Re Mi</option><option value="letter">C D E</option>
+            </select>
+          </div>
+          <p class="pop-note" id="tpSheetsInfo" aria-live="polite"></p>
+        </div>
         <div class="bar-controls" role="toolbar" aria-label="Reproducción">
           <button type="button" class="tool" id="barTracks" aria-haspopup="true" aria-expanded="false" title="Pistas (T)">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Pistas</span></button>
@@ -823,6 +883,8 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 18a9 9 0 1 1 16 0"/><path d="M12 14l4-5"/></svg><span id="barSpeedLabel">100%</span></button>
           <button type="button" class="tool" id="barLoop" aria-haspopup="true" aria-expanded="false" title="Bucle (L)">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 12V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 12v3a3 3 0 0 1-3 3H3"/></svg><span id="barLoopLabel">Bucle</span></button>
+          <button type="button" class="tool" id="barTone" aria-haspopup="true" aria-expanded="false" title="Subir o bajar el tono de la canción">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3 16l4 4 4-4"/><path d="M17 20V4M13 8l4-4 4 4"/></svg><span>Tono</span></button>
           <button type="button" class="tool" id="barStart" title="Ir al inicio (Retroceso)">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="5" width="3" height="14" rx="1"/><path d="M20 5v14L9 12z"/></svg><span>Inicio</span></button>
           <button type="button" class="btn play" id="barPlay" aria-label="Reproducir" title="Reproducir o pausar (Espacio)">
@@ -844,7 +906,7 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><span>Acordes</span></button>
           <button type="button" class="tool" id="barPrint" title="Imprimir la partitura (P)" disabled>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/></svg><span>Imprimir</span></button>
-          <button type="button" class="tool" id="barPrintTab" title="Imprimir la tablatura del arreglo que ves" disabled>
+          <button type="button" class="tool" id="barPrintTab" aria-haspopup="true" aria-expanded="false" title="Imprimir la tablatura del arreglo que ves" disabled>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M3 10h18M3 14h18M3 18h18"/><path d="M8 4v16"/></svg><span>Imprimir tab</span></button>
         </div>
         <div class="bar-seek">
@@ -940,6 +1002,10 @@
         <label title="Más alto: el horizonte sube y la pista se ve más inclinada y larga hacia el fondo"><span>Inclinación de la pista <small id="lnTiltText">50</small></span><input type="range" id="lnTilt" min="0" max="100" step="5" value="50" aria-label="Inclinación de la pista"></label>
         <label title="Si te marca tarde o temprano tocando a tiempo, compénsalo aquí">Latencia <input type="number" id="lnLatency" min="-300" max="300" step="5" value="0"> ms</label>
       </div>
+    </details>
+    <details class="ln-settings" id="lnStemsBox" hidden>
+      <summary class="btn mini">Pistas</summary>
+      <div class="ln-settings-body stem-mix" id="lnStemMix" role="group" aria-label="Volumen de cada pista separada"></div>
     </details>
     <details class="ln-settings" id="lnRecBox">
       <summary class="btn mini">Grabar</summary>
@@ -1073,7 +1139,6 @@
   <div class="st-toast" id="stToast" role="status"></div>
 </div>
 
-<div id="tabPrint" aria-hidden="true"></div>
 
 <script src="vendor/abcjs-basic-min.js" defer></script>
 <script src="vendor/spessasynth_lib.min.js" defer></script>
@@ -1086,6 +1151,7 @@
 <script src="recorder.js" defer></script>
 <script src="score.js" defer></script>
 <script src="preview.js" defer></script>
+<script src="stems.js" defer></script>
 <script src="library.js" defer></script>
 <script>
 const $ = (id) => document.getElementById(id);

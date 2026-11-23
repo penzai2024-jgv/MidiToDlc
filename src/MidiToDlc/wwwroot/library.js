@@ -231,7 +231,13 @@ window.Library = (() => {
     current = song;
     const i = songs.findIndex(s => s.id === song.id);
     if (i >= 0) songs[i] = song; else songs.unshift(song);
+    window.Stems?.setSong(song);
     render();
+  }
+
+  /* El servidor devolvió la canción abierta con algo cambiado (por ejemplo, sus pistas separadas) */
+  function songChanged(song) {
+    if (current?.id === song.id) remember({ ...song, title: current.title, artist: current.artist, settings: current.settings });
   }
 
   /* ---------- Archivos ---------- */
@@ -546,6 +552,23 @@ window.Library = (() => {
     button.textContent = "Abrir";
   }
 
+  /* Guarda una copia en otro tono (-1 = medio tono abajo) y la abre: suena solo el sintetizador */
+  async function transpose(semitones) {
+    if (!current) { setStatus("Primero abre o guarda la canción en la biblioteca.", "warn"); return; }
+    await save();
+    setStatus("Creando la copia en el tono nuevo…");
+    try {
+      const res = await fetch(`/api/songs/${current.id}/transpose?semitones=${semitones}`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "No se pudo cambiar el tono.");
+      await refresh();
+      notice = `${data.isNew ? "Se guardó" : "Ya tenías"} «${songName(data.song)}»: suena solo el sintetizador, porque el audio original sigue en el tono de antes.`;
+      await openSong(data.song);
+    } catch (e) {
+      setStatus(`No se pudo cambiar el tono. ${e.message}`, "warn");
+    }
+  }
+
   function markAudioFresh() { owners.audio = null; }
   const isFilling = () => filling;
 
@@ -576,5 +599,5 @@ window.Library = (() => {
 
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
 
-  return { adopt, restoreForm, beforeLoad, loaded, markAudioFresh, isFilling, touch, currentId: () => current?.id ?? null };
+  return { adopt, restoreForm, beforeLoad, loaded, markAudioFresh, isFilling, touch, transpose, songChanged, currentId: () => current?.id ?? null };
 })();

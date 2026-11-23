@@ -342,7 +342,8 @@ let private songJson (song: Library.Song) =
        settings = song.Settings
        updatedAt = song.UpdatedAt
        hasLyrics = (try Lyrics.hasLyrics song with _ -> false)
-       difficulty = difficulty song |}
+       difficulty = difficulty song
+       stems = Library.stemPaths song |> Array.map Library.stemName |}
 
 let private routeSong (ctx: HttpContext) =
     Library.tryFind (string ctx.Request.RouteValues["id"])
@@ -408,6 +409,63 @@ let private songMidi (ctx: HttpContext) : IResult =
 let private songAsset (ctx: HttpContext) : IResult =
     let kind = string ctx.Request.RouteValues["kind"]
     songFile (routeSong ctx |> Option.filter (fun _ -> validAsset kind) |> Option.bind (fun song -> Library.assetPath song kind))
+
+/// Pistas separadas: llegan todas juntas y reemplazan a las que hubiera.
+let private saveStems (ctx: HttpContext) : Task<IResult> =
+    task {
+        let! form = ctx.Request.ReadFormAsync()
+        let files = form.Files.GetFiles("file") |> Seq.toList
+        let isAudio (f: IFormFile) = Library.stemExtensions.Contains((Path.GetExtension f.FileName).ToLowerInvariant())
+        match routeSong ctx with
+        | None -> return Results.NotFound()
+        | Some _ when files.IsEmpty -> return Results.BadRequest {| error = "No llegó ninguna pista." |}
+        | Some _ when not (files |> List.forall isAudio) ->
+            return Results.BadRequest {| error = "Las pistas tienen que ser wav, mp3, ogg o flac." |}
+        | Some song ->
+            Library.saveStems song (files |> List.map (fun f -> Path.GetFileName f.FileName, f.CopyTo))
+            return Results.Ok {| song = songJson song |}
+    }
+
+/// Pistas sacadas del audio que ya tiene la canción (por ejemplo, el del DLC), con Demucs.
+let private separateStems (ctx: HttpContext) : Task<IResult> =
+    task {
+        match routeSong ctx with
+        | None -> return Results.NotFound()
+        | Some song ->
+            match Library.assetPath song "audio" |> Option.filter File.Exists with
+            | None -> return Results.BadRequest {| error = "La canción no tiene audio para separar." |}
+            | Some audio ->
+                let dir = newJobDir ()
+                try
+                    try
+                        let! stems = AudioToMidi.separateAll audio dir (printfn "%s") |> Async.StartAsTask
+                        if stems.IsEmpty then failwith "No salió ninguna pista con sonido."
+                        // Primero la voz y los instrumentos que se suelen tocar; al final lo demás
+                        let order = [ "vocals"; "guitar"; "bass"; "drums"; "piano"; "other" ]
+                        let rank (name: string) = match List.tryFindIndex ((=) name) order with Some i -> i | None -> order.Length
+                        let files =
+                            stems
+                            |> List.sortBy (fst >> rank)
+                            |> List.map (fun (_, path) ->
+                                Path.GetFileName path, (fun (out: Stream) -> use input = File.OpenRead path in input.CopyTo out))
+                        Library.saveStems song files
+                        return Results.Ok {| song = songJson song |}
+                    with e ->
+                        return Results.BadRequest {| error = String.Join(" ", errorMessages e |> List.distinct) |}
+                finally
+                    try Directory.Delete(dir, true) with _ -> ()
+    }
+
+let private stemFile (ctx: HttpContext) : IResult =
+    let index = match Int32.TryParse(string ctx.Request.RouteValues["index"]) with | true, i -> i | _ -> -1
+    songFile (routeSong ctx |> Option.bind (fun song -> Library.stemPaths song |> Array.tryItem index))
+
+let private deleteStems (ctx: HttpContext) : IResult =
+    match routeSong ctx with
+    | None -> Results.NotFound()
+    | Some song ->
+        Library.deleteStems song
+        Results.Ok {| song = songJson song |}
 
 /// Crea el archivo de texto para CustomsForge con lo guardado de la canción.
 let private songCustomsForge (ctx: HttpContext) : Task<IResult> =
@@ -523,6 +581,18 @@ let private songLyrics (ctx: HttpContext) : IResult =
     match routeSong ctx with
     | Some song -> Results.Ok(Lyrics.load song)
     | None -> Results.NotFound()
+
+/// Guarda una copia de la canción en otro tono (?semitones=-1 es medio tono abajo).
+let private transposeSong (ctx: HttpContext) : IResult =
+    match routeSong ctx, Int32.TryParse(string ctx.Request.Query["semitones"]) with
+    | None, _ -> Results.NotFound()
+    | Some _, (false, _) -> Results.BadRequest {| error = "Falta cuántos semitonos." |}
+    | Some song, (true, semitones) ->
+        try
+            let copy, isNew = Transpose.create song semitones
+            Results.Ok {| song = songJson copy; isNew = isNew |}
+        with e ->
+            Results.BadRequest {| error = String.Join(" ", errorMessages e |> List.distinct) |}
 
 let private deleteSong (ctx: HttpContext) : IResult =
     match routeSong ctx with
@@ -689,6 +759,10 @@ let run (port: int) (openBrowser: bool) =
     app.MapPost("/api/songs/{id}/files/{kind}", Func<HttpContext, Task<IResult>>(saveSongAsset)) |> ignore
     app.MapGet("/api/songs/{id}/files/{kind}", Func<HttpContext, IResult>(songAsset)) |> ignore
     app.MapGet("/api/songs/{id}/midi/{index}", Func<HttpContext, IResult>(songMidi)) |> ignore
+    app.MapPost("/api/songs/{id}/stems", Func<HttpContext, Task<IResult>>(saveStems)) |> ignore
+    app.MapPost("/api/songs/{id}/stems/separate", Func<HttpContext, Task<IResult>>(separateStems)) |> ignore
+    app.MapGet("/api/songs/{id}/stems/{index}", Func<HttpContext, IResult>(stemFile)) |> ignore
+    app.MapDelete("/api/songs/{id}/stems", Func<HttpContext, IResult>(deleteStems)) |> ignore
     app.MapGet("/api/songs/{id}/customsforge", Func<HttpContext, Task<IResult>>(songCustomsForge)) |> ignore
     app.MapPost("/api/songs/{id}/drive", Func<HttpContext, Task<IResult>>(songDrive)) |> ignore
     app.MapGet("/api/lookup", Func<HttpContext, Task<IResult>>(lookupSong)) |> ignore
@@ -697,6 +771,7 @@ let run (port: int) (openBrowser: bool) =
     app.MapGet("/api/psarc", Func<HttpContext, IResult>(psarcSearch)) |> ignore
     app.MapGet("/api/psarc/art", Func<HttpContext, IResult>(psarcArt)) |> ignore
     app.MapGet("/api/songs/{id}/lyrics", Func<HttpContext, IResult>(songLyrics)) |> ignore
+    app.MapPost("/api/songs/{id}/transpose", Func<HttpContext, IResult>(transposeSong)) |> ignore
     app.MapPost("/api/psarc/open", Func<HttpContext, Task<IResult>>(psarcOpen)) |> ignore
     app.MapPost("/api/video/upload", Func<HttpContext, Task<IResult>>(videoUpload)) |> ignore
     app.MapGet("/api/phone/usb", Func<IResult>(fun () -> usbAction (fun () -> match PhoneAdb.device () with Ok d -> d.Model | Error why -> failwith why))) |> ignore

@@ -61,6 +61,8 @@ window.Preview = (() => {
   let buffer = null, bufferFile = null, source = null;
   let rate = 1;            // velocidad: el audio se oye con un elemento de audio que no cambia el tono
   let mediaEl = null, mediaUrl = null, mediaTimer = null;
+  // Pistas separadas: si la canción las tiene, suenan ellas en lugar del audio original, cada una con su volumen
+  let stems = [];          // { url, level, buffer, gain, src, media }
   let sourceMode = "both"; // qué se oye: "audio", "both" o "notes"
   let loopRange = { a: null, b: null };
   let countIn = false, metronome = false, chordsOn = false;
@@ -84,7 +86,8 @@ window.Preview = (() => {
       const n = t.notes[t.notes.length - 1];
       return n ? Math.max(m, (n[0] + n[1]) / 1000 + offsetS()) : m;
     }, 0);
-    return Math.max(buffer ? buffer.duration : 0, last, 1);
+    const stemsEnd = stems.reduce((m, s) => Math.max(m, s.buffer ? s.buffer.duration : 0), 0);
+    return Math.max(stems.length ? stemsEnd : buffer ? buffer.duration : 0, last, 1);
   }
 
   /* Primer índice cuyo inicio (ms) es >= ms */
@@ -287,7 +290,80 @@ window.Preview = (() => {
 
   /* El elemento de audio no sigue el reloj con exactitud: se corrige si se aleja */
   function syncMedia(pos) {
-    if (mediaEl && !mediaEl.paused && Math.abs(mediaEl.currentTime - pos) > MEDIA_DRIFT_S) mediaEl.currentTime = pos;
+    [mediaEl, ...stems.map(s => s.media)].forEach(m => {
+      if (m && !m.paused && Math.abs(m.currentTime - pos) > MEDIA_DRIFT_S) m.currentTime = pos;
+    });
+  }
+
+  /* ---------- Pistas separadas ---------- */
+  function setStems(urls) {
+    pause();
+    stems.forEach(s => { s.media?.pause(); s.gain?.disconnect(); });
+    stems = urls.map(url => ({ url, level: 1, buffer: null, gain: null, src: null, media: null }));
+    if (!el("previewBlock").hidden) draw();
+  }
+
+  function setStemLevel(i, level) {
+    const s = stems[i];
+    if (!s) return;
+    s.level = level;
+    if (s.gain) s.gain.gain.value = level;
+  }
+
+  /* Se decodifican al reproducir: así arrancan juntas, en el mismo instante del reloj de audio */
+  async function loadStems() {
+    const missing = stems.filter(s => !s.buffer);
+    if (!missing.length) return;
+    setMsg("Preparando las pistas separadas…");
+    const list = stems;
+    const failed = [];
+    await Promise.all(missing.map(async s => {
+      try {
+        const res = await fetch(s.url);
+        if (!res.ok) throw new Error();
+        s.buffer = await ctx.decodeAudioData(await res.arrayBuffer());
+      } catch { failed.push(s); }
+    }));
+    if (list !== stems) return;   // mientras tanto se abrió otra canción
+    list.forEach(s => {
+      if (s.gain) return;
+      s.gain = ctx.createGain();
+      s.gain.gain.value = s.level;
+      s.gain.connect(audioGain);
+    });
+    setMsg(failed.length ? `No pude abrir ${failed.length === 1 ? "una pista" : failed.length + " pistas"}: suenan las demás.` : "", failed.length ? "warn" : undefined);
+  }
+
+  /* A otra velocidad cada pista va por un elemento de audio, que no cambia el tono */
+  function startStems(pos, lead) {
+    stems.forEach(s => {
+      if (!s.buffer || pos >= s.buffer.duration) return;
+      if (rate === 1) {
+        s.src = ctx.createBufferSource();
+        s.src.buffer = s.buffer;
+        s.src.connect(s.gain);
+        s.src.start(startCtx, pos);
+        return;
+      }
+      if (!s.media) {
+        s.media = new Audio();
+        s.media.preservesPitch = true;
+        s.media.src = s.url;
+        ctx.createMediaElementSource(s.media).connect(s.gain);
+      }
+      s.media.playbackRate = rate;
+      s.media.currentTime = pos;
+    });
+    if (rate !== 1) {
+      mediaTimer = setTimeout(() => stems.forEach(s => s.media?.play().catch(() => setMsg("No pude reproducir las pistas a esta velocidad.", "warn"))), lead * 1000);
+    }
+  }
+
+  function stopStems() {
+    stems.forEach(s => {
+      if (s.src) { try { s.src.stop(); } catch {} s.src.disconnect(); s.src = null; }
+      s.media?.pause();
+    });
   }
 
   function startMedia(pos, lead) {
@@ -347,9 +423,9 @@ window.Preview = (() => {
     el("pvPlay").disabled = true; el("barPlay").disabled = true;
     await ctx.resume();
     await loadInstruments();
-    await loadAudio();
+    if (stems.length) await loadStems(); else await loadAudio();
     el("pvPlay").disabled = false; el("barPlay").disabled = false;
-    if (!el("audio").files[0]) setMsg("Sin audio cargado: suenan solo las notas. Para probar el desfase, elige el audio arriba.");
+    if (!stems.length && !el("audio").files[0]) setMsg("Sin audio cargado: suenan solo las notas. Para probar el desfase, elige el audio arriba.");
     applyVolumes();
     applyTrackGains();
     start(pausedPos >= duration() ? 0 : pausedPos, countIn);
@@ -364,7 +440,9 @@ window.Preview = (() => {
     playing = true;
     lastClick = -1;
     if (plan) for (let i = 0; i < plan.count; i++) playTick(startCtx - lead + i * plan.gap, i === 0);
-    if (buffer && pos < buffer.duration) {
+    if (stems.length) {
+      startStems(pos, startCtx - ctx.currentTime);
+    } else if (buffer && pos < buffer.duration) {
       if (rate === 1) {
         source = ctx.createBufferSource();
         source.buffer = buffer;
@@ -388,6 +466,7 @@ window.Preview = (() => {
     if (source) { try { source.stop(); } catch {} source.disconnect(); source = null; }
     clearTimeout(mediaTimer);
     mediaEl?.pause();
+    stopStems();
   }
 
   /* Corta también las notas ya programadas: se reconecta su salida */
@@ -1119,7 +1198,7 @@ window.Preview = (() => {
 
   function setToggle(id, on) { el(id).setAttribute("aria-pressed", String(on)); return on; }
 
-  const POPS = [["barTracks", "popTracks"], ["barSpeed", "popSpeed"], ["barLoop", "popLoop"]];
+  const POPS = [["barTracks", "popTracks"], ["barSpeed", "popSpeed"], ["barLoop", "popLoop"], ["barTone", "popTone"], ["barPrintTab", "popPrintTab"]];
 
   function togglePop(openId) {
     POPS.forEach(([button, pop]) => {
@@ -1134,7 +1213,7 @@ window.Preview = (() => {
     el("barStart").addEventListener("click", () => seek(loopActive() ? loopRange.a : 0));
     POPS.forEach(([button]) => el(button).addEventListener("click", () => togglePop(button)));
     document.addEventListener("click", (ev) => {
-      if (!ev.target.closest?.(".pop, #barTracks, #barSpeed, #barLoop")) togglePop(null);
+      if (!ev.target.closest?.(".pop, #barTracks, #barSpeed, #barLoop, #barTone, #barPrintTab")) togglePop(null);
     });
     el("pvReal").addEventListener("change", async () => {
       if (ctx) await loadInstruments();
@@ -1153,7 +1232,36 @@ window.Preview = (() => {
     el("barMetro").addEventListener("click", () => { metronome = setToggle("barMetro", !metronome); });
     el("barChords").addEventListener("click", () => { chordsOn = setToggle("barChords", !chordsOn); draw(); });
     el("barPrint").addEventListener("click", () => window.print());
-    el("barPrintTab").addEventListener("click", () => window.TabPrint.print());
+    const showSheets = async () => {
+      el("tpSheetsInfo").textContent = await window.TabPrint.estimate();
+      // Cada opción dice cuántas hojas salen de verdad con el número y la nota elegidos
+      const plural = (n) => n === 1 ? "1 hoja" : `${n} hojas`;
+      (await window.TabPrint.sheetsByChoice()).forEach(({ choice, pages, fits }) => {
+        const option = [...el("tpSheets").options].find(o => o.value === String(choice));
+        if (!option) return;
+        option.textContent = choice === "auto" ? `Auto (tamaño normal): ${plural(pages)}`
+          : !fits ? `${plural(choice)}: no cabe, salen ${pages}`
+          : pages < choice ? `${plural(choice)} (salen ${pages}, ya no crece más)` : plural(choice);
+      });
+    };
+    const TAB_FIELDS = [["tpSheets", "sheets"], ["tpSize", "size"], ["tpNames", "names"], ["tpPaper", "paper"]];
+    el("barPrintTab").addEventListener("click", () => {
+      const o = window.TabPrint.getOptions();
+      TAB_FIELDS.forEach(([id, key]) => { el(id).value = String(o[key]); });
+      el("tpSheetsInfo").textContent = "Calculando…";
+      showSheets();
+    });
+    TAB_FIELDS.forEach(([id]) => el(id).addEventListener("change", () => {
+      window.TabPrint.setOptions(Object.fromEntries(TAB_FIELDS.map(([i, key]) => [key, el(i).value])));
+      window.Library?.touch();
+      showSheets();
+    }));
+    el("tpPrintGo").addEventListener("click", () => { togglePop(null); window.TabPrint.print(); });
+    document.querySelectorAll("[data-tone]").forEach(b => b.addEventListener("click", () => {
+      togglePop(null);
+      pause();
+      window.Library.transpose(Number(b.dataset.tone));
+    }));
     el("pvStd").addEventListener("click", () => {
       if (currentArr) window.setStandard?.(currentArr.key, !currentArr.playable);
     });
@@ -1505,6 +1613,8 @@ window.Preview = (() => {
       speed: Math.round(rate * 100), source: sourceMode, loop: loopRange, countIn, metronome, chords: chordsOn, picked: pickedId,
       mix: tracks.filter(t => t.solo || t.muted).map(t => [t.id, t.solo, t.muted]),
       position: Math.round(position() * 100) / 100,
+      tabPrint: window.TabPrint?.getOptions(),
+      stems: window.Stems?.getState(),
     };
   }
 
@@ -1537,6 +1647,9 @@ window.Preview = (() => {
     });
     applyTrackGains();
     pausedPos = saved.position || 0;
+    // tabSheets: como se guardaba antes de poder elegir el tamaño y la nota
+    window.TabPrint?.setOptions(saved.tabPrint ?? { sheets: saved.tabSheets });
+    window.Stems?.setState(saved.stems);
     setView(saved.view || "tracks");
   }
 
@@ -1622,7 +1735,7 @@ window.Preview = (() => {
     isPlaying: () => playing,
     rate: () => rate,
     source: () => sourceMode,
-    hasAudio: () => el("audio").files.length > 0,
+    hasAudio: () => stems.length > 0 || el("audio").files.length > 0,
     audioContext: () => { ensureContext(); return ctx; },
     songOutput: () => { ensureContext(); return master; },
     drawTab: (canvas, tab, pos) => drawTab(canvas, tab, pos),
@@ -1634,5 +1747,5 @@ window.Preview = (() => {
     },
   };
 
-  return { setMidi, arrangementsChanged, getState, setState, isPlaying: () => playing, learn };
+  return { setMidi, arrangementsChanged, getState, setState, isPlaying: () => playing, learn, setStems, setStemLevel };
 })();

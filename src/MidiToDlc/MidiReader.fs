@@ -65,7 +65,7 @@ let private readSettings () =
 /// Nombres de pista que indican batería aunque no esté en el canal 10.
 let private drumWords = [ "drum"; "percus"; "bater"; "ударн"; "kit" ]
 
-let private isDrumName (name: string) =
+let isDrumName (name: string) =
     let lower = name.ToLowerInvariant()
     drumWords |> List.exists lower.Contains
 

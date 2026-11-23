@@ -127,6 +127,17 @@ let generate (audioPath: string) (outDir: string) (bpmHint: float option) (log: 
               Tempo = root.GetProperty("tempo").GetDouble() }
     }
 
+/// Separa el audio en todas sus pistas (voz, batería, bajo, guitarra, piano, otros) como OGG.
+/// Devuelve (nombre, ruta) en el orden del modelo; las pistas casi mudas no vienen.
+let separateAll (audioPath: string) (outDir: string) (log: string -> unit) : Async<(string * string) list> =
+    async {
+        Directory.CreateDirectory(outDir) |> ignore
+        use! doc = runScript "audio2midi.py" [ audioPath; outDir; "--separate-only" ] "La separación de las pistas" log
+        return
+            [ for stem in doc.RootElement.GetProperty("stems").EnumerateObject() do
+                  stem.Name, stem.Value.GetString() ]
+    }
+
 /// Mide cuánto hay que desplazar las notas del MIDI para que coincidan con el audio.
 let detectOffset (midiPath: string) (audioPath: string) (log: string -> unit) : Async<DetectedOffset> =
     async {

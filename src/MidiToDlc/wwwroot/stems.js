@@ -1,0 +1,263 @@
+/* Pistas separadas (voz, bajo, batería…) hechas con StemKit, Moises o similar: se guardan con la canción
+   y suenan en lugar del audio original, cada una con su volumen. */
+window.Stems = (() => {
+  const KINDS = [
+    ["Voz", /voc|voz|voice|sing|vox/i],
+    ["Bajo", /bass|bajo/i],
+    ["Batería", /drum|bater|perc/i],
+    ["Guitarra", /guit/i],
+    ["Piano", /piano|key|tecl/i],
+    ["Otros", /other|otro|rest|inst|accomp/i],
+  ];
+  const BASS = "Bajo";
+  const LENGTH_WARN_S = 1.5;   // más diferencia que esto con el audio original: probablemente es otra versión
+  const DEFAULT_VOL = 100;
+
+  const $ = (id) => document.getElementById(id);
+  let song = null;    // { id, stems: [nombres de archivo] }
+  let mix = [];       // { name, vol, muted }, una por pista y en el mismo orden
+
+  const guessName = (file) => (KINDS.find(([, re]) => re.test(file)) || ["Otros"])[0];
+  const fileOf = (i) => song.stems[i];
+  const freshMix = () => song.stems.map(file => ({ name: guessName(file), vol: DEFAULT_VOL, muted: false }));
+  const isBass = (m) => m.name.trim().toLowerCase() === BASS.toLowerCase();
+
+  function apply() {
+    mix.forEach((m, i) => window.Preview.setStemLevel(i, m.muted ? 0 : m.vol / 100));
+  }
+
+  /* ---------- Lista de la ficha: nombre de cada pista ---------- */
+  function renderList() {
+    const has = !!song?.stems.length;
+    $("stemsBox").hidden = !song;
+    $("stemsRemove").hidden = !has;
+    $("stemsImportText").textContent = has ? "Importar otras pistas" : "Importar pistas separadas";
+    $("stemsSeparate").hidden = !song?.hasAudio;
+    $("stemsSeparate").textContent = has ? "Volver a separar el audio" : "Separar el audio de esta canción";
+    $("stemsList").replaceChildren(...(has ? mix.map((m, i) => {
+      const row = document.createElement("div");
+      row.className = "stem-row";
+      const name = document.createElement("input");
+      name.type = "text"; name.value = m.name; name.setAttribute("list", "stemKinds");
+      name.setAttribute("aria-label", `Nombre de la pista ${fileOf(i)}`);
+      name.addEventListener("change", () => {
+        mix[i].name = name.value.trim() || guessName(fileOf(i));
+        name.value = mix[i].name;
+        renderMixers();
+        window.Library.touch();
+      });
+      const file = document.createElement("span");
+      file.className = "stem-file"; file.textContent = fileOf(i); file.title = fileOf(i);
+      row.append(name, file);
+      return row;
+    }) : []));
+  }
+
+  /* ---------- Mezclador: en la vista previa y en Aprende la canción ---------- */
+  function renderMixers() {
+    const has = !!song?.stems.length;
+    $("pvStemMix").hidden = !has;
+    $("lnStemsBox").hidden = !has;
+    ["pvStemMix", "lnStemMix"].forEach(id => $(id).replaceChildren(...(has ? mixerRows() : [])));
+    syncBassButtons();
+  }
+
+  function mixerRows() {
+    const rows = mix.map((m, i) => {
+      const row = document.createElement("div");
+      row.className = "stem-mix-row";
+      const label = document.createElement("span");
+      label.className = "stem-mix-name"; label.textContent = m.name; label.title = fileOf(i);
+      const vol = document.createElement("input");
+      vol.type = "range"; vol.min = 0; vol.max = 100; vol.value = m.vol; vol.dataset.stemVol = i;
+      vol.setAttribute("aria-label", `Volumen de ${m.name}`);
+      vol.addEventListener("input", () => setVol(i, Number(vol.value), vol));
+      const mute = document.createElement("button");
+      mute.type = "button"; mute.className = "btn mini stem-mute"; mute.textContent = "M"; mute.dataset.stemMute = i;
+      mute.title = `Silenciar ${m.name}`;
+      mute.setAttribute("aria-label", `Silenciar ${m.name}`);
+      mute.setAttribute("aria-pressed", String(m.muted));
+      mute.addEventListener("click", () => setMuted(i, !mix[i].muted));
+      row.append(label, vol, mute);
+      return row;
+    });
+    const bass = document.createElement("button");
+    bass.type = "button"; bass.className = "btn mini stem-no-bass"; bass.dataset.stemNoBass = "";
+    bass.textContent = "Sin bajo original";
+    bass.title = "Silencia la pista del bajo para tocarla tú";
+    bass.addEventListener("click", toggleBass);
+    return [...rows, bass];
+  }
+
+  function setVol(i, value, from) {
+    mix[i].vol = value;
+    document.querySelectorAll(`[data-stem-vol="${i}"]`).forEach(x => { if (x !== from) x.value = value; });
+    apply();
+    window.Library.touch();
+  }
+
+  function setMuted(i, muted) {
+    mix[i].muted = muted;
+    document.querySelectorAll(`[data-stem-mute="${i}"]`).forEach(b => b.setAttribute("aria-pressed", String(muted)));
+    syncBassButtons();
+    apply();
+    window.Library.touch();
+  }
+
+  /* El atajo deja el bajo en silencio; si ya lo está, lo vuelve a poner */
+  function toggleBass() {
+    const basses = mix.map((m, i) => [m, i]).filter(([m]) => isBass(m));
+    if (!basses.length) return;
+    const silent = basses.every(([m]) => m.muted);
+    basses.forEach(([, i]) => setMuted(i, !silent));
+  }
+
+  function syncBassButtons() {
+    const basses = mix.filter(isBass);
+    const on = basses.length > 0 && basses.every(m => m.muted);
+    document.querySelectorAll("[data-stem-no-bass]").forEach(b => {
+      b.setAttribute("aria-pressed", String(on));
+      b.disabled = !basses.length;
+      b.title = basses.length ? "Silencia la pista del bajo para tocarla tú" : "Ninguna pista se llama «Bajo»: corrige el nombre en la ficha de la canción";
+    });
+  }
+
+  function setInfo(text, kind) {
+    $("stemsInfo").textContent = text;
+    $("stemsInfo").className = "stems-info" + (kind ? " " + kind : "");
+  }
+
+  /* ---------- Importar y quitar ---------- */
+  function mediaDuration(file) {
+    return new Promise(resolve => {
+      const url = URL.createObjectURL(file);
+      const a = new Audio();
+      const done = (d) => { URL.revokeObjectURL(url); resolve(Number.isFinite(d) ? d : null); };
+      a.preload = "metadata";
+      a.onloadedmetadata = () => done(a.duration);
+      a.onerror = () => done(null);
+      a.src = url;
+    });
+  }
+
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+
+  /* Se alinean todas al inicio: si alguna dura bastante distinto del audio original, se avisa */
+  async function lengthWarning(files) {
+    const original = $("audio").files[0];
+    const base = original ? await mediaDuration(original) : null;
+    const lengths = await Promise.all(files.map(mediaDuration));
+    const known = lengths.filter(d => d != null);
+    const ref = base ?? (known.length ? Math.max(...known) : null);
+    if (ref == null) return "";
+    const off = files.map((f, i) => [f.name, lengths[i]]).filter(([, d]) => d != null && Math.abs(d - ref) > LENGTH_WARN_S);
+    if (!off.length) return "";
+    const which = off.map(([n, d]) => `${n} (${clock(d)})`).join(", ");
+    return ` Ojo: ${which} no dura${off.length > 1 ? "n" : ""} lo mismo que ${base != null ? "el audio original" : "las demás"} (${clock(ref)}). Todas empiezan juntas al inicio; si no suenan a la par, quizá sean de otra versión de la canción.`;
+  }
+
+  async function importFiles() {
+    const files = [...$("stemsFiles").files];
+    $("stemsFiles").value = "";
+    if (!files.length || !song) return;
+    const bad = files.filter(f => !/\.(wav|mp3|ogg|flac)$/i.test(f.name));
+    if (bad.length) { setInfo(`Solo wav, mp3, ogg o flac: ${bad.map(f => f.name).join(", ")} no sirve.`, "warn"); return; }
+    setInfo(`Guardando ${files.length} ${files.length === 1 ? "pista" : "pistas"}…`);
+    $("stemsImport").classList.add("busy");
+    try {
+      const warning = await lengthWarning(files);
+      const fd = new FormData();
+      files.forEach(f => fd.append("file", f));
+      const res = await fetch(`/api/songs/${song.id}/stems`, { method: "POST", body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "No se pudieron guardar las pistas.");
+      song = null;   // así se vuelven a cargar aunque los archivos se llamen igual que antes
+      window.Library.songChanged(data.song);
+      window.Library.touch();
+      setInfo(`Listo: al reproducir suenan estas ${files.length} pistas en lugar del audio original. Revisa que cada una tenga bien su nombre.${warning}`, warning ? "warn" : undefined);
+    } catch (e) {
+      setInfo(e.message || "No se pudieron guardar las pistas. ¿Se cerró MidiToDlc?", "warn");
+    } finally {
+      $("stemsImport").classList.remove("busy");
+    }
+  }
+
+  /* Demucs sobre el audio guardado de la canción: el del DLC si se abrió desde Rocksmith */
+  async function separateAudio() {
+    if (!song?.hasAudio) return;
+    const id = song.id;
+    const button = $("stemsSeparate");
+    button.disabled = true; $("stemsImport").classList.add("busy");
+    const started = Date.now();
+    const tick = () => setInfo(`Separando el audio de la canción en pistas… ${clock((Date.now() - started) / 1000)}. Tarda unos minutos; puedes seguir usando la página.`);
+    tick();
+    const timer = setInterval(tick, 1000);
+    try {
+      const res = await fetch(`/api/songs/${id}/stems/separate`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "No se pudo separar el audio.");
+      clearInterval(timer);
+      if (song?.id === id) {
+        song = null;   // así se vuelven a cargar aunque los archivos se llamen igual que antes
+        window.Library.songChanged(data.song);
+        window.Library.touch();
+        setInfo(`Listo: ${data.song.stems.length} pistas sacadas del audio de la canción. Ya suenan en lugar del audio original.`);
+      }
+    } catch (e) {
+      clearInterval(timer);
+      if (song?.id === id) setInfo(e.message || "No se pudo separar el audio. ¿Se cerró MidiToDlc?", "warn");
+    } finally {
+      button.disabled = false; $("stemsImport").classList.remove("busy");
+    }
+  }
+
+  async function removeAll() {
+    if (!song) return;
+    try {
+      const res = await fetch(`/api/songs/${song.id}/stems`, { method: "DELETE" });
+      if (!res.ok) throw new Error();
+      window.Library.songChanged((await res.json()).song);
+      window.Library.touch();
+      setInfo("Se quitaron las pistas: vuelve a sonar el audio original.");
+    } catch {
+      setInfo("No se pudieron quitar las pistas. ¿Se cerró MidiToDlc?", "warn");
+    }
+  }
+
+  /* ---------- Lo que usan la biblioteca y la vista previa ---------- */
+  function setSong(next) {
+    const key = (s) => s ? `${s.id}|${!!(s.hasAudio ?? s.audioName)}|${(s.stems || []).join("|")}` : "";
+    if (song && key(next) === key(song)) return;
+    if (!next || next.id !== song?.id) setInfo("");
+    song = next ? { id: next.id, stems: next.stems || [], hasAudio: !!next.audioName } : null;
+    mix = song ? freshMix() : [];
+    window.Preview.setStems(song ? song.stems.map((_, i) => `/api/songs/${song.id}/stems/${i}`) : []);
+    renderList(); renderMixers(); apply();
+  }
+
+  /* Lo guardado se aplica por orden; si cambió la cantidad de pistas, las nuevas toman el nombre del archivo */
+  function setState(saved) {
+    if (!song) return;
+    mix = freshMix().map((m, i) => {
+      const s = Array.isArray(saved) ? saved[i] : null;
+      return s ? { name: String(s.name || m.name), vol: Number.isFinite(s.vol) ? s.vol : DEFAULT_VOL, muted: !!s.muted } : m;
+    });
+    renderList(); renderMixers(); apply();
+  }
+
+  const getState = () => song?.stems.length ? mix.map(m => ({ ...m })) : undefined;
+
+  function init() {
+    $("stemsFiles").addEventListener("change", importFiles);
+    $("stemsRemove").addEventListener("click", removeAll);
+    $("stemsSeparate").addEventListener("click", separateAudio);
+    const list = document.createElement("datalist");
+    list.id = "stemKinds";
+    KINDS.forEach(([name]) => { const o = document.createElement("option"); o.value = name; list.append(o); });
+    document.body.append(list);
+  }
+
+  document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
+
+  return { setSong, setState, getState };
+})();

@@ -22,6 +22,7 @@
     <Compile Include="AudioToMidi.fs" />
     <Compile Include="Library.fs" />
     <Compile Include="Lyrics.fs" />
+    <Compile Include="Transpose.fs" />
     <Compile Include="PsarcLibrary.fs" />
     <Compile Include="PhoneVideo.fs" />
     <Compile Include="PhoneAdb.fs" />

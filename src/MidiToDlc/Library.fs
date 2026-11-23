@@ -131,6 +131,41 @@ let saveAsset (song: Song) (kind: string) (name: string) (copy: Stream -> unit) 
     use update = run connection $"UPDATE songs SET {column} = $n WHERE id = $id" [ "$n", box name; "$id", box song.Id ]
     update.ExecuteNonQuery() |> ignore
 
+/// Pistas separadas (voz, bajo, batería…): se guardan como "0_nombre.wav", "1_…" para conservar el orden.
+let private stemsDir (song: Song) = Path.Combine(root, song.Id, "stems")
+let stemExtensions = set [ ".wav"; ".mp3"; ".ogg"; ".flac" ]
+
+let stemPaths (song: Song) =
+    let dir = stemsDir song
+    if not (Directory.Exists dir) then [||]
+    else
+        let order (path: string) =
+            match Int32.TryParse((Path.GetFileName path).Split('_')[0]) with
+            | true, n -> n
+            | _ -> Int32.MaxValue
+        Directory.GetFiles dir |> Array.sortBy order
+
+/// El nombre del archivo tal como se subió, sin el número de orden.
+let stemName (path: string) =
+    let name = Path.GetFileName path
+    match name.IndexOf '_' with
+    | -1 -> name
+    | i -> name.Substring(i + 1)
+
+/// Reemplaza todas las pistas de la canción por las nuevas.
+let saveStems (song: Song) (files: (string * (Stream -> unit)) list) =
+    let dir = stemsDir song
+    if Directory.Exists dir then Directory.Delete(dir, true)
+    Directory.CreateDirectory(dir) |> ignore
+    files
+    |> List.iteri (fun i (name, copy) ->
+        use stream = File.Create(Path.Combine(dir, $"%d{i}_%s{name}"))
+        copy stream)
+
+let deleteStems (song: Song) =
+    let dir = stemsDir song
+    if Directory.Exists dir then Directory.Delete(dir, true)
+
 let delete (song: Song) =
     use connection = connect ()
     use remove = run connection "DELETE FROM songs WHERE id = $id" [ "$id", box song.Id ]

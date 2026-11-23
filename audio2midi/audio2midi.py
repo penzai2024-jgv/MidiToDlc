@@ -31,6 +31,11 @@ STEM_SETTINGS = {
 }
 
 
+# Por debajo de este nivel (RMS) una pista separada se considera vacía y no se guarda
+SILENT_RMS = 0.002
+OGG_BLOCK = 32768   # muestras por escritura al guardar en OGG
+
+
 def progress(msg):
     print(f"PROGRESO: {msg}", flush=True)
 
@@ -43,8 +48,8 @@ def load_audio(path):
     return audio.astype(np.float32)
 
 
-def separate(audio, out_dir, wanted):
-    """Separa las pistas con Demucs y guarda las pedidas como WAV."""
+def separate(audio, out_dir, wanted, ext="wav"):
+    """Separa las pistas con Demucs y guarda las pedidas como WAV (u OGG, que ocupa unas 10 veces menos)."""
     import soundfile as sf
     import torch
     from demucs.apply import apply_model
@@ -59,7 +64,7 @@ def separate(audio, out_dir, wanted):
     mean, std = ref.mean(), ref.std() + 1e-8
     wav = (wav - mean) / std
 
-    progress("Separando guitarra y bajo (tarda unos minutos)...")
+    progress("Separando las pistas (tarda unos minutos)..." if wanted == "all" else "Separando guitarra y bajo (tarda unos minutos)...")
     torch.set_num_threads(max(1, os.cpu_count() or 1))
     with torch.no_grad():
         sources = apply_model(model, wav[None], device="cpu", shifts=1, split=True, overlap=0.25, progress=False)[0]
@@ -67,9 +72,19 @@ def separate(audio, out_dir, wanted):
 
     paths = {}
     for name, src in zip(model.sources, sources):
-        if name in wanted:
-            path = os.path.join(out_dir, f"{name}.wav")
-            sf.write(path, src.numpy().T, model.samplerate)
+        if wanted == "all" or name in wanted:
+            data = src.numpy().T
+            # Una pista casi muda (por ejemplo, el piano en una canción sin piano) no sirve de nada
+            if wanted == "all" and float(np.sqrt(np.mean(data ** 2))) < SILENT_RMS:
+                continue
+            path = os.path.join(out_dir, f"{name}.{ext}")
+            if ext == "ogg":
+                # libsndfile se cae si recibe la canción entera de una vez en OGG: se escribe por partes
+                with sf.SoundFile(path, "w", model.samplerate, data.shape[1], format="OGG", subtype="VORBIS") as f:
+                    for i in range(0, len(data), OGG_BLOCK):
+                        f.write(data[i:i + OGG_BLOCK])
+            else:
+                sf.write(path, data, model.samplerate)
             paths[name] = path
     return paths
 
@@ -218,7 +233,16 @@ def main():
     parser.add_argument("out_dir")
     parser.add_argument("--stems", default="guitar,bass")
     parser.add_argument("--bpm", type=float, default=None, help="tempo aproximado de la canción (opcional)")
+    parser.add_argument("--separate-only", action="store_true",
+                        help="solo separa todas las pistas (voz, batería, bajo, guitarra, piano, otros) en OGG")
     args = parser.parse_args()
+
+    if args.separate_only:
+        os.makedirs(args.out_dir, exist_ok=True)
+        progress("Leyendo el audio...")
+        stems = separate(load_audio(args.audio), args.out_dir, "all", ext="ogg")
+        print(json.dumps({"stems": stems}, ensure_ascii=False), flush=True)
+        return
 
     wanted = [s for s in args.stems.split(",") if s in STEM_SETTINGS]
     os.makedirs(args.out_dir, exist_ok=True)
