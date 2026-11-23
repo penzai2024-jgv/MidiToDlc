@@ -359,6 +359,27 @@ window.Preview = (() => {
     }
   }
 
+  /* La mezcla de las pistas con su volumen actual, para crear la canción con ella */
+  async function renderStemMix() {
+    ensureContext();
+    await loadStems();
+    const ready = stems.filter(s => s.buffer);
+    if (!ready.length) throw new Error("No pude abrir las pistas separadas.");
+    const sampleRate = ready[0].buffer.sampleRate;
+    const length = Math.max(...ready.map(s => s.buffer.length));
+    const offline = new OfflineAudioContext(2, length, sampleRate);
+    ready.forEach(s => {
+      if (!s.level) return;
+      const src = offline.createBufferSource();
+      src.buffer = s.buffer;
+      const gain = offline.createGain();
+      gain.gain.value = s.level;
+      src.connect(gain).connect(offline.destination);
+      src.start(0);
+    });
+    return offline.startRendering();
+  }
+
   function stopStems() {
     stems.forEach(s => {
       if (s.src) { try { s.src.stop(); } catch {} s.src.disconnect(); s.src = null; }
@@ -1747,5 +1768,5 @@ window.Preview = (() => {
     },
   };
 
-  return { setMidi, arrangementsChanged, getState, setState, isPlaying: () => playing, learn, setStems, setStemLevel };
+  return { setMidi, arrangementsChanged, getState, setState, isPlaying: () => playing, learn, setStems, setStemLevel, renderStemMix };
 })();

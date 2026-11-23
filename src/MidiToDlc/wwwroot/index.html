@@ -919,6 +919,7 @@
         <div class="summary" id="summary"></div>
         <div class="bar-offset" id="barOffset"></div>
         <label class="check"><input type="checkbox" id="copy"><span id="copyLabel">Copiar directo a la carpeta dlc de Rocksmith</span></label>
+        <label class="check" id="stemsBuildLabel" title="El .psarc lleva las pistas separadas mezcladas con los volúmenes que dejaste, en lugar del audio original" hidden><input type="checkbox" id="stemsBuild"><span id="stemsBuildText">Crear con mi mezcla de pistas</span></label>
       </div>
       <div class="bar-go">
         <div class="msg" id="msg" role="status" aria-live="polite"></div>
@@ -1530,8 +1531,14 @@ $("form").addEventListener("submit", async (ev) => {
   fd.set("arrangements", JSON.stringify(arrangements));
   fd.set("dd", $("dd").checked); fd.set("copy", $("copy").checked);
   $("go").disabled = true; $("auto").disabled = true; $("go").textContent = "Creando…";
-  working("Creando la canción", "Armando los arreglos, convirtiendo el audio con Wwise y empaquetando el .psarc. Suele tardar entre 1 y 3 minutos.");
   try {
+    // Con la mezcla de pistas elegida, el .psarc lleva esa mezcla en lugar del audio original
+    if ($("stemsBuild").checked && !$("stemsBuildLabel").hidden) {
+      working("Mezclando las pistas", `Juntando las pistas separadas con tus volúmenes (${esc(window.Stems.mixSummary())}).`);
+      const mix = await window.Stems.buildAudio($("title").value.trim());
+      if (mix) fd.set("audio", mix);
+    }
+    working("Creando la canción", "Armando los arreglos, convirtiendo el audio con Wwise y empaquetando el .psarc. Suele tardar entre 1 y 3 minutos.");
     const r = await (await fetch("/api/build", { method: "POST", body: fd })).json();
     const log = r.log && r.log.length ? `<details><summary>Ver detalle</summary><pre>${esc(r.log.join("\n"))}</pre></details>` : "";
     if (r.ok) {

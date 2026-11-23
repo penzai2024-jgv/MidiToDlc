@@ -92,6 +92,7 @@ window.Stems = (() => {
   function setVol(i, value, from) {
     mix[i].vol = value;
     document.querySelectorAll(`[data-stem-vol="${i}"]`).forEach(x => { if (x !== from) x.value = value; });
+    syncBuild();
     apply();
     window.Library.touch();
   }
@@ -112,7 +113,21 @@ window.Stems = (() => {
     basses.forEach(([, i]) => setMuted(i, !silent));
   }
 
+  /* Qué cambia la mezcla respecto del original: "sin Bajo, Voz al 40 %" */
+  function mixSummary() {
+    const parts = mix.filter(m => m.muted || m.vol === 0).map(m => `sin ${m.name}`)
+      .concat(mix.filter(m => !m.muted && m.vol > 0 && m.vol < 100).map(m => `${m.name} al ${m.vol} %`));
+    return parts.length ? parts.join(", ") : "todas las pistas a volumen completo";
+  }
+
+  function syncBuild() {
+    const has = !!song?.stems.length;
+    $("stemsBuildLabel").hidden = !has;
+    if (has) $("stemsBuildText").textContent = `Crear con mi mezcla de pistas (${mixSummary()})`;
+  }
+
   function syncBassButtons() {
+    syncBuild();
     const basses = mix.filter(isBass);
     const on = basses.length > 0 && basses.every(m => m.muted);
     document.querySelectorAll("[data-stem-no-bass]").forEach(b => {
@@ -235,22 +250,64 @@ window.Stems = (() => {
     renderList(); renderMixers(); apply();
   }
 
-  /* Lo guardado se aplica por orden; si cambió la cantidad de pistas, las nuevas toman el nombre del archivo */
+  /* Lo guardado se aplica por orden; si cambió la cantidad de pistas, las nuevas toman el nombre del archivo.
+     Antes se guardaba solo la lista de pistas; ahora también si la canción se crea con la mezcla */
   function setState(saved) {
     if (!song) return;
+    const tracks = Array.isArray(saved) ? saved : saved?.tracks;
+    // Cada pista guarda su archivo: si las pistas cambiaron, un nombre viejo no cae en otra pista
+    const byFile = Array.isArray(tracks) && tracks.every(t => t?.file);
     mix = freshMix().map((m, i) => {
-      const s = Array.isArray(saved) ? saved[i] : null;
+      const s = !Array.isArray(tracks) ? null : byFile ? tracks.find(t => t.file === fileOf(i)) : tracks.length === song.stems.length ? tracks[i] : null;
       return s ? { name: String(s.name || m.name), vol: Number.isFinite(s.vol) ? s.vol : DEFAULT_VOL, muted: !!s.muted } : m;
     });
+    $("stemsBuild").checked = !Array.isArray(saved) && !!saved?.build;
     renderList(); renderMixers(); apply();
   }
 
-  const getState = () => song?.stems.length ? mix.map(m => ({ ...m })) : undefined;
+  const getState = () => song?.stems.length ? { tracks: mix.map((m, i) => ({ ...m, file: fileOf(i) })), build: $("stemsBuild").checked } : undefined;
+
+  /* ---------- Crear la canción con la mezcla ---------- */
+  const WAV_HEADER = 44;
+  const PEAK_LIMIT = 0.99;   // si la suma se pasa, se baja todo un poco en lugar de saturar
+
+  function toWav(buffer) {
+    const channels = [0, 1].map(c => buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1)));
+    let peak = 0;
+    channels.forEach(data => { for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i])); });
+    const scale = peak > PEAK_LIMIT ? PEAK_LIMIT / peak : 1;
+    const frames = buffer.length, bytes = frames * 4;
+    const view = new DataView(new ArrayBuffer(WAV_HEADER + bytes));
+    const text = (at, s) => [...s].forEach((ch, i) => view.setUint8(at + i, ch.charCodeAt(0)));
+    text(0, "RIFF"); view.setUint32(4, 36 + bytes, true); text(8, "WAVE");
+    text(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 2, true);
+    view.setUint32(24, buffer.sampleRate, true); view.setUint32(28, buffer.sampleRate * 4, true);
+    view.setUint16(32, 4, true); view.setUint16(34, 16, true);
+    text(36, "data"); view.setUint32(40, bytes, true);
+    let at = WAV_HEADER;
+    for (let i = 0; i < frames; i++) {
+      for (const data of channels) {
+        const v = Math.max(-1, Math.min(1, data[i] * scale));
+        view.setInt16(at, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+        at += 2;
+      }
+    }
+    return view.buffer;
+  }
+
+  /* El audio para "Crear canción": la mezcla, si se eligió; si no, null y se usa el audio original */
+  async function buildAudio(title) {
+    if (!song?.stems.length || !$("stemsBuild").checked) return null;
+    const rendered = await window.Preview.renderStemMix();
+    const name = `${(title || "cancion").replace(/[\\/:*?"<>|]+/g, "_")} (mezcla).wav`;
+    return new File([toWav(rendered)], name, { type: "audio/wav" });
+  }
 
   function init() {
     $("stemsFiles").addEventListener("change", importFiles);
     $("stemsRemove").addEventListener("click", removeAll);
     $("stemsSeparate").addEventListener("click", separateAudio);
+    $("stemsBuild").addEventListener("change", () => window.Library.touch());
     const list = document.createElement("datalist");
     list.id = "stemKinds";
     KINDS.forEach(([name]) => { const o = document.createElement("option"); o.value = name; list.append(o); });
@@ -259,5 +316,5 @@ window.Stems = (() => {
 
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
 
-  return { setSong, setState, getState };
+  return { setSong, setState, getState, buildAudio, mixSummary };
 })();
