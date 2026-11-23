@@ -1609,7 +1609,7 @@ window.Preview = (() => {
 
   function setView(next) {
     view = next;
-    [["tracks", "tabTracks", "panelTracks"], ["tab", "tabTab", "panelTab"], ["score", "tabScore", "panelScore"], ["piano", "tabPiano", "panelPiano"]].forEach(([name, tab, panel]) => {
+    [["tracks", "tabTracks", "panelTracks"], ["tab", "tabTab", "panelTab"], ["score", "tabScore", "panelScore"], ["piano", "tabPiano", "panelPiano"], ["geo", "tabGeo", "panelGeo"]].forEach(([name, tab, panel]) => {
       el(tab).setAttribute("aria-selected", String(name === next));
       el(panel).hidden = name !== next;
     });
@@ -1696,6 +1696,7 @@ window.Preview = (() => {
     el("tabTab").addEventListener("click", () => setView("tab"));
     el("tabScore").addEventListener("click", () => setView("score"));
     el("tabPiano").addEventListener("click", () => setView("piano"));
+    el("tabGeo").addEventListener("click", () => { setView("geo"); window.Geometry?.wake(); });
     el("pvPianoSource").addEventListener("change", reschedule);
     el("pvPianoCanvas").addEventListener("click", (ev) => {
       const r = el("pvPianoCanvas").getBoundingClientRect();
@@ -1749,6 +1750,7 @@ window.Preview = (() => {
   /* Lo que usa "Aprende la canción" */
   const learn = {
     tabs: () => allTabs,
+    allTracks: () => tracks,
     currentTab: () => currentArr,
     beats: () => beats,
     offsetS, position, duration, play, pause, seek, setRate, setSourceMode, noteName, latinName,

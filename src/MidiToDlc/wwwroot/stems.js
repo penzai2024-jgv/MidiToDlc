@@ -19,11 +19,16 @@ window.Stems = (() => {
 
   const guessName = (file) => (KINDS.find(([, re]) => re.test(file)) || ["Otros"])[0];
   const fileOf = (i) => song.stems[i];
-  const freshMix = () => song.stems.map(file => ({ name: guessName(file), vol: DEFAULT_VOL, muted: false }));
+  const freshMix = () => song.stems.map(file => ({ name: guessName(file), vol: DEFAULT_VOL, muted: false, solo: false }));
   const isBass = (m) => m.name.trim().toLowerCase() === BASS.toLowerCase();
 
+  /* Con alguna en solo suenan solo esas (aunque estén silenciadas, como en una consola); si no, todas menos las silenciadas */
+  const anySolo = () => mix.some(m => m.solo);
+  const audible = (m) => anySolo() ? m.solo : !m.muted;
+
   function apply() {
-    mix.forEach((m, i) => window.Preview.setStemLevel(i, m.muted ? 0 : m.vol / 100));
+    mix.forEach((m, i) => window.Preview.setStemLevel(i, audible(m) ? m.vol / 100 : 0));
+    document.querySelectorAll("[data-stem-row]").forEach(row => row.classList.toggle("silent", !audible(mix[row.dataset.stemRow])));
   }
 
   /* ---------- Lista de la ficha: nombre de cada pista ---------- */
@@ -65,7 +70,7 @@ window.Stems = (() => {
   function mixerRows() {
     const rows = mix.map((m, i) => {
       const row = document.createElement("div");
-      row.className = "stem-mix-row";
+      row.className = "stem-mix-row"; row.dataset.stemRow = i;
       const label = document.createElement("span");
       label.className = "stem-mix-name"; label.textContent = m.name; label.title = fileOf(i);
       const vol = document.createElement("input");
@@ -78,7 +83,13 @@ window.Stems = (() => {
       mute.setAttribute("aria-label", `Silenciar ${m.name}`);
       mute.setAttribute("aria-pressed", String(m.muted));
       mute.addEventListener("click", () => setMuted(i, !mix[i].muted));
-      row.append(label, vol, mute);
+      const solo = document.createElement("button");
+      solo.type = "button"; solo.className = "btn mini stem-solo"; solo.textContent = "S"; solo.dataset.stemSolo = i;
+      solo.title = `Escuchar solo ${m.name} (puedes marcar varias)`;
+      solo.setAttribute("aria-label", `Solo ${m.name}`);
+      solo.setAttribute("aria-pressed", String(!!m.solo));
+      solo.addEventListener("click", () => setSolo(i, !mix[i].solo));
+      row.append(label, vol, solo, mute);
       return row;
     });
     const bass = document.createElement("button");
@@ -105,6 +116,14 @@ window.Stems = (() => {
     window.Library.touch();
   }
 
+  function setSolo(i, on) {
+    mix[i].solo = on;
+    document.querySelectorAll(`[data-stem-solo="${i}"]`).forEach(b => b.setAttribute("aria-pressed", String(on)));
+    syncBassButtons();
+    apply();
+    window.Library.touch();
+  }
+
   /* El atajo deja el bajo en silencio; si ya lo está, lo vuelve a poner */
   function toggleBass() {
     const basses = mix.map((m, i) => [m, i]).filter(([m]) => isBass(m));
@@ -115,6 +134,7 @@ window.Stems = (() => {
 
   /* Qué cambia la mezcla respecto del original: "sin Bajo, Voz al 40 %" */
   function mixSummary() {
+    if (anySolo()) return `solo ${mix.filter(m => m.solo).map(m => m.vol < 100 ? `${m.name} al ${m.vol} %` : m.name).join(", ")}`;
     const parts = mix.filter(m => m.muted || m.vol === 0).map(m => `sin ${m.name}`)
       .concat(mix.filter(m => !m.muted && m.vol > 0 && m.vol < 100).map(m => `${m.name} al ${m.vol} %`));
     return parts.length ? parts.join(", ") : "todas las pistas a volumen completo";
@@ -259,7 +279,7 @@ window.Stems = (() => {
     const byFile = Array.isArray(tracks) && tracks.every(t => t?.file);
     mix = freshMix().map((m, i) => {
       const s = !Array.isArray(tracks) ? null : byFile ? tracks.find(t => t.file === fileOf(i)) : tracks.length === song.stems.length ? tracks[i] : null;
-      return s ? { name: String(s.name || m.name), vol: Number.isFinite(s.vol) ? s.vol : DEFAULT_VOL, muted: !!s.muted } : m;
+      return s ? { name: String(s.name || m.name), vol: Number.isFinite(s.vol) ? s.vol : DEFAULT_VOL, muted: !!s.muted, solo: !!s.solo } : m;
     });
     $("stemsBuild").checked = !Array.isArray(saved) && !!saved?.build;
     renderList(); renderMixers(); apply();

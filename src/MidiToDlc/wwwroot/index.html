@@ -216,6 +216,24 @@
   .lib-tools[hidden] { display: none; }
   .lib-row.open { border-left: 3px solid var(--go); }
   .lookup { grid-column: 1 / -1; margin-top: 10px; }
+  .geo-head { flex-wrap: wrap; gap: 10px 16px; }
+  .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 3px; overflow: hidden; }
+  .seg button { background: transparent; border: 0; color: var(--ink-2); font: 600 12.5px var(--ui); padding: 5px 10px; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line-strong); }
+  .seg button[aria-pressed=true] { background: var(--panel-2); color: var(--go); }
+  .geo-body { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+  .geo-canvas { flex: 1 1 360px; width: 100%; height: 440px; display: block; }
+  .geo-summary { flex: 0 1 260px; font-size: 13px; color: var(--ink-2); }
+  .geo-summary[hidden] { display: none; }
+  .geo-summary p { margin: 0 0 6px; }
+  .geo-summary ul { margin: 0 0 12px; padding: 0; list-style: none; display: grid; gap: 4px; }
+  .geo-summary li { display: flex; align-items: center; gap: 8px; }
+  .geo-summary li i { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+  .geo-summary li span { margin-left: auto; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .geo-note { color: var(--ink-3); font-size: 12px; }
+  .ln-geo { position: absolute; left: 16px; bottom: 120px; width: 260px; height: 260px; background: rgba(12,13,16,.72); border: 1px solid var(--line); border-radius: 6px; pointer-events: none; z-index: 3; }
+  .ln-geo[hidden] { display: none; }
+  .ln-geo canvas { width: 100%; height: 100%; display: block; }
   .stems { grid-column: 1 / -1; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
   .stems[hidden] { display: none; }
   .stems-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
@@ -236,8 +254,8 @@
   .stem-mix-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
   .stem-mix-name { min-width: 62px; }
   .stem-mix-row input { width: 90px; }
-  .stem-mute[aria-pressed=true], .stem-no-bass[aria-pressed=true] { border-color: var(--go); color: var(--go); }
-  .stem-mix-row:has(.stem-mute[aria-pressed=true]) .stem-mix-name { text-decoration: line-through; color: var(--ink-3); }
+  .stem-mute[aria-pressed=true], .stem-solo[aria-pressed=true], .stem-no-bass[aria-pressed=true] { border-color: var(--go); color: var(--go); }
+  .stem-mix-row.silent .stem-mix-name { text-decoration: line-through; color: var(--ink-3); }
   .lookup-list:not(:empty) { display: grid; gap: 6px; margin-top: 8px; }
   .lookup-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 10px; background: var(--ground); border: 1px solid var(--line); border-radius: 3px; }
   .lookup-row img { display: block; border-radius: 2px; }
@@ -735,6 +753,7 @@
         <button type="button" role="tab" class="tab" id="tabTab" aria-selected="false" aria-controls="panelTab">Tablatura</button>
         <button type="button" role="tab" class="tab" id="tabScore" aria-selected="false" aria-controls="panelScore">Partitura</button>
         <button type="button" role="tab" class="tab" id="tabPiano" aria-selected="false" aria-controls="panelPiano">Piano</button>
+        <button type="button" role="tab" class="tab" id="tabGeo" aria-selected="false" aria-controls="panelGeo">Geometría</button>
       </div>
 
       <div id="panelTracks" role="tabpanel" aria-labelledby="tabTracks">
@@ -784,6 +803,24 @@
           </label>
         </div>
         <canvas id="pvPianoCanvas" class="piano-canvas" role="img" aria-label="Notas que caen sobre el teclado hasta la tecla que se toca"></canvas>
+      </div>
+
+      <div id="panelGeo" role="tabpanel" aria-labelledby="tabGeo" hidden>
+        <div class="tracks-head geo-head">
+          <div class="seg" role="group" aria-label="Orden de las notas en el círculo">
+            <button type="button" data-geo-circle="fifths" aria-pressed="true" title="Cada nota a una quinta de la siguiente: los acordes salen simétricos y un mayor es el reflejo de su menor">Quintas</button>
+            <button type="button" data-geo-circle="chromatic" aria-pressed="false" title="Las notas en orden de semitonos, como los trastes">Cromático</button>
+          </div>
+          <div class="seg" role="group" aria-label="Qué mostrar">
+            <button type="button" data-geo-mode="live" aria-pressed="true" title="El acorde que suena, con la estela de los anteriores">En vivo</button>
+            <button type="button" data-geo-mode="print" aria-pressed="false" title="Toda la canción en un dibujo">Huella de la canción</button>
+          </div>
+          <span class="hint">Cada acorde es el polígono que une sus notas: amarillo los mayores, azul los menores. El círculo verde es lo que tocas y está en el acorde; rojo, lo que está fuera.</span>
+        </div>
+        <div class="geo-body">
+          <canvas id="pvGeoCanvas" class="geo-canvas" role="img" aria-label="Círculo de notas con el acorde que suena dibujado como polígono"></canvas>
+          <div class="geo-summary" id="pvGeoSummary" aria-live="polite" hidden></div>
+        </div>
       </div>
 
       <div class="pos" id="pvPos" hidden>
@@ -956,6 +993,7 @@
     <video class="ln-cam" id="lnCam" muted playsinline></video>
   </div>
   <div class="ln-count" id="lnCount" aria-live="assertive" hidden></div>
+  <div class="ln-geo" id="lnGeo" hidden><canvas id="lnGeoCanvas" role="img" aria-label="El acorde que suena, dibujado como polígono en el círculo de notas"></canvas></div>
   <div class="ln-lyrics" id="lnLyrics" aria-live="off" hidden><p class="ln-lyric-line" id="lnLyricNow"></p><p class="next" id="lnLyricNext"></p></div>
   <aside class="ln-seq" id="lnSeq" aria-label="Notas en orden" hidden>
     <div class="ln-seq-head"><span>Notas en orden <small id="lnSeqCount"></small></span><button type="button" class="btn mini" id="lnSeqClose" aria-label="Cerrar la lista de notas">×</button></div>
@@ -984,6 +1022,7 @@
     <label title="Tablatura que corre de derecha a izquierda mientras tocas"><input type="checkbox" id="lnTabStripOn"> Tablatura abajo</label>
     <label class="ln-size" title="Agranda las notas y sus números en la tablatura de abajo y en la pista: para verlas de lejos al grabarte">Tamaño notas <input type="range" id="lnNumbers" min="70" max="250" step="10" value="100" aria-label="Tamaño de las notas"> <small id="lnNumbersText">100 %</small></label>
     <label id="lnLyricsLabel" title="La letra arriba, para cantar mientras tocas" hidden><input type="checkbox" id="lnLyricsOn" checked> Letra</label>
+    <label title="El acorde que suena como polígono en el círculo de notas"><input type="checkbox" id="lnGeoOn"> Geometría</label>
     <button type="button" id="lnSeqOn" class="btn mini" aria-pressed="false" title="Todas las notas de la canción en el orden en que se tocan">Notas en orden</button>
     <label title="Tu cámara a pantalla completa, con solo lo necesario para tocar encima">Vista
       <select id="lnViewMode">
@@ -1153,6 +1192,7 @@
 <script src="score.js" defer></script>
 <script src="preview.js" defer></script>
 <script src="stems.js" defer></script>
+<script src="geometry.js" defer></script>
 <script src="library.js" defer></script>
 <script>
 const $ = (id) => document.getElementById(id);
