@@ -51,6 +51,7 @@ window.Preview = (() => {
   let pending = null;      // { tab, score }: lo guardado, hasta que estén digitadas las pistas
   let view = "tracks";
   let previewToken = 0;
+  let lastPreview = null; // el pedido y la respuesta de la última digitación: viaja en el paquete del celular
   let previewTimer = null;
   let midiFiles = [];
   let score = null;        // { key, bars, elements: Map, current, width }
@@ -1435,6 +1436,7 @@ window.Preview = (() => {
       const r = await (await fetch("/api/preview", { method: "POST", body: fd })).json();
       if (mine !== previewToken) return;
       if (!r.ok) { setArrangements([], []); el("pvTabInfo").textContent = r.error || "No se pudo calcular."; return; }
+      lastPreview = { arrangements: fd.get("arrangements"), response: r };
       const sorted = (a) => [...a.notes].sort((x, y) => x[0] - y[0]);
       setArrangements(
         r.arrangements.slice(0, list.length).map((a, i) => ({
@@ -1770,5 +1772,5 @@ window.Preview = (() => {
     },
   };
 
-  return { setMidi, arrangementsChanged, getState, setState, isPlaying: () => playing, learn, setStems, setStemLevel, renderStemMix };
+  return { setMidi, arrangementsChanged, getState, setState, isPlaying: () => playing, learn, setStems, setStemLevel, renderStemMix, lastPreview: () => lastPreview };
 })();

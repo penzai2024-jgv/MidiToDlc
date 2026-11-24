@@ -67,6 +67,25 @@ let device () =
     | None ->
         Error "No veo el celular. Conéctalo por USB con la depuración USB activa (la misma que usa scrcpy)."
 
+/// Copia un paquete de canción a la carpeta de la app de práctica y la abre para que lo importe.
+/// La carpeta la crea la app al abrirse: si todavía no existe, se abre la app una vez y se vuelve a intentar.
+let sendToApp (appId: string) (localPath: string) (phoneDir: string) =
+    let openApp () = adb [ "shell"; $"am start -W -n %s{appId}/.MainActivity" ] |> ignore
+    match device () with
+    | Error why -> Error why
+    | Ok d ->
+        try
+            if not ((shell $"pm path %s{appId}").Contains "package:") then
+                Error "Falta la app MidiToDlc Práctica en el celular: instálala con el script build.ps1 de la carpeta android (opción -Install)."
+            else
+                try adb [ "push"; localPath; phoneDir ] |> ignore
+                with _ ->
+                    openApp ()
+                    adb [ "push"; localPath; phoneDir ] |> ignore
+                openApp ()
+                Ok d.Model
+        with e -> Error e.Message
+
 let private dcim = "/sdcard/DCIM"
 
 type PhoneVideoFile = { Path: string; Name: string; Folder: string; Size: int64; Date: string }

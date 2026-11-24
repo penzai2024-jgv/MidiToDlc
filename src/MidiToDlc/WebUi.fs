@@ -43,6 +43,11 @@ let private status () =
        audioToMidi = AudioToMidi.isAvailable ()
        tunings = presets |> List.map (fun (k, n, t) -> {| key = k; name = n; offsets = t |}) |}
 
+/// Lo mismo para la app del celular, que no tiene Wwise, Rocksmith ni Demucs: solo importan las afinaciones
+let phoneStatus () =
+    {| wwise = null; rocksmithDlc = null; outputDir = ""; audioToMidi = false
+       tunings = presets |> List.map (fun (k, n, t) -> {| key = k; name = n; offsets = t |}) |}
+
 /// Guarda todos los MIDI subidos (campo "midi", puede venir varias veces) en la carpeta del trabajo.
 let private saveMidis (dir: string) (form: IFormCollection) =
     form.Files.GetFiles("midi")
@@ -67,6 +72,22 @@ let private partJson (p: MidiReader.Part) =
         p.Notes
         |> Array.map (fun n -> [| round n.TimeMs; round (n.EndMs - n.TimeMs); float n.Pitch; float n.Velocity |]) |}
 
+/// Lo que la página necesita de un MIDI: compases, pulsos y las notas de cada pista
+let private midiJson (i: int) (path: string) (fileName: string) =
+    let song = MidiReader.load path
+    {| file = i
+       fileName = fileName
+       beats =
+        MidiReader.beats song.TempoMap (song.LastNoteEndMs + 4000.0)
+        |> List.map (fun b -> [| round b.TimeMs; (if b.IsDownbeat then 1.0 else 0.0); float b.Tick |])
+       ticksPerQuarter = MidiReader.ticksPerQuarter song.TempoMap
+       key =
+        song.KeySignature
+        |> Option.map (fun (fifths, minor) -> box {| fifths = fifths; minor = minor |})
+        |> Option.toObj
+       parts = song.Parts |> List.map partJson
+       drums = song.Drums |> List.map partJson |}
+
 let private tracks (ctx: HttpContext) : Task<IResult> =
     task {
         let! form = ctx.Request.ReadFormAsync()
@@ -79,20 +100,7 @@ let private tracks (ctx: HttpContext) : Task<IResult> =
                 return
                     Results.Ok(
                         paths
-                        |> List.mapi (fun i path ->
-                            let song = MidiReader.load path
-                            {| file = i
-                               fileName = Path.GetFileName(path).Substring(string(i).Length + 1)
-                               beats =
-                                MidiReader.beats song.TempoMap (song.LastNoteEndMs + 4000.0)
-                                |> List.map (fun b -> [| round b.TimeMs; (if b.IsDownbeat then 1.0 else 0.0); float b.Tick |])
-                               ticksPerQuarter = MidiReader.ticksPerQuarter song.TempoMap
-                               key =
-                                song.KeySignature
-                                |> Option.map (fun (fifths, minor) -> box {| fifths = fifths; minor = minor |})
-                                |> Option.toObj
-                               parts = song.Parts |> List.map partJson
-                               drums = song.Drums |> List.map partJson |}))
+                        |> List.mapi (fun i path -> midiJson i path (Path.GetFileName(path).Substring(string(i).Length + 1))))
             with e ->
                 return Results.BadRequest {| error = $"No se pudo leer el MIDI: %s{e.Message}" |}
     }
@@ -582,6 +590,34 @@ let private songLyrics (ctx: HttpContext) : IResult =
     | Some song -> Results.Ok(Lyrics.load song)
     | None -> Results.NotFound()
 
+/// Arma el paquete .mtd de la canción para la app de práctica. ?to=usb lo copia al celular por el cable;
+/// si no, lo devuelve para guardarlo y pasarlo como sea. El cuerpo es la vista previa que calculó la página.
+let private songPackage (ctx: HttpContext) : Task<IResult> =
+    task {
+        use reader = new StreamReader(ctx.Request.Body)
+        let! preview = reader.ReadToEndAsync()
+        match routeSong ctx with
+        | None -> return Results.NotFound()
+        | Some song ->
+            try
+                let lyrics = try Lyrics.load song with _ -> [||]
+                let tracks =
+                    song.MidiNames
+                    |> Array.mapi (fun i name -> Library.midiPath song i |> Option.filter File.Exists |> Option.map (fun p -> box (midiJson i p name)))
+                    |> Array.choose id
+                let path = SongPackage.build song (songJson song) lyrics tracks preview (if String.IsNullOrWhiteSpace song.Title then song.Id else song.Title)
+                if string ctx.Request.Query["to"] = "usb" then
+                    let sent = PhoneAdb.sendToApp SongPackage.AppId path SongPackage.PhoneInbox
+                    try Directory.Delete(Path.GetDirectoryName path, true) with _ -> ()
+                    match sent with
+                    | Ok model -> return Results.Ok {| ok = true; model = model |}
+                    | Error why -> return Results.BadRequest {| error = why |}
+                else
+                    return Results.File(path, "application/octet-stream", Path.GetFileName path)
+            with e ->
+                return Results.BadRequest {| error = String.Join(" ", errorMessages e |> List.distinct) |}
+    }
+
 /// Guarda una copia de la canción en otro tono (?semitones=-1 es medio tono abajo).
 let private transposeSong (ctx: HttpContext) : IResult =
     match routeSong ctx, Int32.TryParse(string ctx.Request.Query["semitones"]) with
@@ -805,6 +841,7 @@ let run (port: int) (openBrowser: bool) =
     app.MapGet("/api/psarc", Func<HttpContext, IResult>(psarcSearch)) |> ignore
     app.MapGet("/api/psarc/art", Func<HttpContext, IResult>(psarcArt)) |> ignore
     app.MapGet("/api/songs/{id}/lyrics", Func<HttpContext, IResult>(songLyrics)) |> ignore
+    app.MapPost("/api/songs/{id}/package", Func<HttpContext, Task<IResult>>(songPackage)) |> ignore
     app.MapPost("/api/songs/{id}/transpose", Func<HttpContext, IResult>(transposeSong)) |> ignore
     app.MapPost("/api/psarc/open", Func<HttpContext, Task<IResult>>(psarcOpen)) |> ignore
     app.MapPost("/api/video/upload", Func<HttpContext, Task<IResult>>(videoUpload)) |> ignore

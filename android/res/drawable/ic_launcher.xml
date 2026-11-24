@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El mismo ícono de la página: seis cuerdas de colores y dos notas -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="42" android:viewportHeight="42">
+    <path android:fillColor="#15171C" android:pathData="M0,0h42v42h-42z" />
+    <path android:strokeColor="#E8453C" android:strokeWidth="2.6" android:strokeLineCap="round" android:pathData="M8,10.5h26" />
+    <path android:strokeColor="#F2C230" android:strokeWidth="2.3" android:strokeLineCap="round" android:pathData="M8,15h26" />
+    <path android:strokeColor="#3D91F2" android:strokeWidth="2" android:strokeLineCap="round" android:pathData="M8,19.5h26" />
+    <path android:strokeColor="#F28A2A" android:strokeWidth="1.7" android:strokeLineCap="round" android:pathData="M8,24h26" />
+    <path android:strokeColor="#3FC65D" android:strokeWidth="1.4" android:strokeLineCap="round" android:pathData="M8,28.5h26" />
+    <path android:strokeColor="#B862E8" android:strokeWidth="1.2" android:strokeLineCap="round" android:pathData="M8,33h26" />
+    <path android:fillColor="#F2C230" android:pathData="M23.5,12.6h5a1.5,1.5 0,0 1,1.5 1.5v1.8a1.5,1.5 0,0 1,-1.5 1.5h-5a1.5,1.5 0,0 1,-1.5 -1.5v-1.8a1.5,1.5 0,0 1,1.5 -1.5z" />
+    <path android:fillColor="#F28A2A" android:pathData="M13.5,21.6h5a1.5,1.5 0,0 1,1.5 1.5v1.8a1.5,1.5 0,0 1,-1.5 1.5h-5a1.5,1.5 0,0 1,-1.5 -1.5v-1.8a1.5,1.5 0,0 1,1.5 -1.5z" />
+</vector>

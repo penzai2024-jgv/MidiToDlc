@@ -137,7 +137,7 @@ let login (ctx: HttpContext) : Task<IResult> =
 let qrSvg (url: string) =
     use gen = new QRCoder.QRCodeGenerator()
     use data = gen.CreateQrCode($"%s{url}/lan.html#pin=%s{keys.Value.Pin}", QRCoder.QRCodeGenerator.ECCLevel.M)
-    QRCoder.SvgQRCode(data).GetGraphic(6, "#000000", "#ffffff", true)
+    (new QRCoder.SvgQRCode(data)).GetGraphic(6, "#000000", "#ffffff", true)
 
 let private openPaths =
     set [ "/lan.html"; "/lan/login"; "/favicon.ico"; "/manifest.webmanifest"; "/icon.svg" ]

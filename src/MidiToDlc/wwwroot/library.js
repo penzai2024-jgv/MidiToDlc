@@ -145,7 +145,7 @@ window.Library = (() => {
   /* Solo con este botón el paquete queda en Drive, abierto a quien tenga el enlace */
   function driveButton(song) {
     const drive = document.createElement("button");
-    drive.type = "button"; drive.className = "btn mini"; drive.textContent = "Subir a Drive";
+    drive.type = "button"; drive.className = "btn mini pc-only"; drive.textContent = "Subir a Drive";
     drive.title = "Subir el .psarc a Google Drive con un enlace abierto a quien lo tenga";
     drive.setAttribute("aria-label", `Subir a Google Drive ${songName(song)}`);
     drive.addEventListener("click", async () => {
@@ -172,7 +172,7 @@ window.Library = (() => {
   /* El archivo sale de lo guardado: los últimos cambios de la canción abierta se guardan antes */
   function infoButton(song) {
     const info = document.createElement("button");
-    info.type = "button"; info.className = "btn mini"; info.textContent = "Datos CF";
+    info.type = "button"; info.className = "btn mini pc-only"; info.textContent = "Datos CF";
     info.title = "Crear el archivo de texto para CustomsForge";
     info.setAttribute("aria-label", `Crear datos para CustomsForge de ${songName(song)}`);
     info.addEventListener("click", async () => {
@@ -599,5 +599,6 @@ window.Library = (() => {
 
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
 
-  return { adopt, restoreForm, beforeLoad, loaded, markAudioFresh, isFilling, touch, transpose, songChanged, currentId: () => current?.id ?? null };
+  return { refresh, adopt, restoreForm, beforeLoad, loaded, markAudioFresh, isFilling, touch, transpose, songChanged, save, currentId: () => current?.id ?? null,
+    openById: (id) => { const s = songs.find(x => x.id === id); return s ? openSong(s) : Promise.resolve(); } };
 })();

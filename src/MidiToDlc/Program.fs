@@ -140,6 +140,7 @@ let main argv =
         | "ui" :: rest ->
             let port = match rest with | p :: _ when fst (Int32.TryParse p) -> int p | _ -> 5178
             WebUi.run port false; 0
+        | "estado-celular" :: _ -> printfn "%s" (Text.Json.JsonSerializer.Serialize(WebUi.phoneStatus ())); 0
         | "desfase" :: midi :: audio :: _ -> detectOffset midi audio |> ignore; 0
         | "pistas" :: midi :: _ ->
             let song = MidiReader.load midi

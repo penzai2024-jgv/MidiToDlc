@@ -418,6 +418,11 @@
   #lnHeard.ln-off { color: var(--ink-3); font-size: 15px; font-weight: 600; }
 
   /* Celular y tableta: se toca con un dedo, con el bajo colgado y la pantalla a un metro */
+  /* App de práctica del celular (offline.js): solo la biblioteca y la práctica; lo que arma el DLC queda en el PC */
+  .offline-app .pc-only, .offline-app #status, .offline-app #lanOpen, .offline-app #notices, .offline-app #libNew,
+  .offline-app #psarcBox, .offline-app #result, .offline-app #form > section[aria-labelledby="h-song"],
+  .offline-app #form > section[aria-labelledby="h-notes"], .offline-app #form > section[aria-labelledby="h-arrs"],
+  .offline-app #form > details.block, .offline-app #form > .bar { display: none !important; }
   @media (pointer: coarse) {
     .ln-controls { gap: 10px; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); max-height: 72vh; overflow-y: auto; }
     .ln-controls > .ln-spacer { display: none; }
@@ -700,7 +705,7 @@
       <div class="lib-list" id="psarcList"></div>
     </details>
     <div class="lib-status" id="libStatus" role="status"></div>
-    <p class="hint">Para llenar el formulario de CustomsForge: <a href="/customsforge.user.js" target="_blank">instala el script de Tampermonkey</a> y carga el archivo de <b>Datos CF</b>.</p>
+    <p class="hint pc-only">Para llenar el formulario de CustomsForge: <a href="/customsforge.user.js" target="_blank">instala el script de Tampermonkey</a> y carga el archivo de <b>Datos CF</b>.</p>
   </section>
 
   <form id="form" novalidate>
@@ -789,8 +794,10 @@
         <div class="lib-head-actions">
           <button type="button" id="studyOpen" class="btn ghost study-open" disabled title="Una ruta de 8 misiones para aprender la canción y memorizarla">Estudiar tema</button>
           <button type="button" id="learnOpen" class="btn go learn-open" disabled>Aprende la canción</button>
+          <button type="button" id="sendPhone" class="btn ghost study-open pc-only" disabled title="Copia la canción a la app de práctica del celular por el cable USB, para tocar sin el PC">📲 Enviar al celular</button>
         </div>
       </div>
+      <p class="hint pc-only" id="sendPhoneMsg" role="status" hidden></p>
       <p class="intro">Escucha y revisa la canción antes de exportarla. El desfase que dejes aquí es el mismo de arriba y es el que llevará la canción al crearla.</p>
 
       <div class="transport">
@@ -1256,6 +1263,7 @@
 </div>
 
 
+<script src="offline.js"></script>
 <script src="vendor/abcjs-basic-min.js" defer></script>
 <script src="vendor/spessasynth_lib.min.js" defer></script>
 <script src="sampler.js" defer></script>
@@ -1271,6 +1279,7 @@
 <script src="geometry.js" defer></script>
 <script src="library.js" defer></script>
 <script src="phone-link.js" defer></script>
+<script src="phone-package.js" defer></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

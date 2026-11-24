@@ -13,3 +13,6 @@ TEST/
 # Herramientas locales
 .arena/
 .claude/
+
+# APK de práctica (se arma con android/build.ps1)
+android/build/
