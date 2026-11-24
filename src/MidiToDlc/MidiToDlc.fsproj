@@ -26,6 +26,7 @@
     <Compile Include="PsarcLibrary.fs" />
     <Compile Include="PhoneVideo.fs" />
     <Compile Include="PhoneAdb.fs" />
+    <Compile Include="Lan.fs" />
     <Compile Include="WebUi.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
@@ -39,6 +40,7 @@
     <PackageReference Include="Melanchall.DryWetMidi" Version="7.2.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
     <PackageReference Include="NLayer.NAudioSupport" Version="1.4.0" />
+    <PackageReference Include="QRCoder" Version="1.9.0" />
   </ItemGroup>
 
   <ItemGroup>

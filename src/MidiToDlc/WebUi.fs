@@ -734,16 +734,50 @@ let run (port: int) (openBrowser: bool) =
   else
     let builder = WebApplication.CreateBuilder(WebApplicationOptions(ContentRootPath = AppContext.BaseDirectory))
     builder.Logging.SetMinimumLevel(LogLevel.Warning) |> ignore
-    builder.WebHost.UseUrls($"http://localhost:%d{port}") |> ignore
-    builder.WebHost.ConfigureKestrel(fun o -> o.Limits.MaxRequestBodySize <- Nullable 2_000_000_000L) |> ignore
+    let lanPort = port + 1
+    let lanHosts = Lan.addresses ()
+    // Si no se puede crear el certificado o el puerto está ocupado, la app sigue sola en el PC
+    let lanCert =
+        try
+            let probe = new Net.Sockets.TcpListener(Net.IPAddress.Any, lanPort)
+            probe.Start()
+            probe.Stop()
+            Some(Lan.certificate lanHosts)
+        with e ->
+            printfn "Acceso desde el celular desactivado: %s" e.Message
+            None
+    builder.WebHost.ConfigureKestrel(fun o ->
+        o.Limits.MaxRequestBodySize <- Nullable 2_000_000_000L
+        o.ListenLocalhost port
+        lanCert |> Option.iter (fun cert ->
+            o.ListenAnyIP(lanPort, fun l -> l.UseHttps(cert: Security.Cryptography.X509Certificates.X509Certificate2) |> ignore))) |> ignore
     builder.Services.Configure<FormOptions>(fun (o: FormOptions) -> o.MultipartBodyLengthLimit <- 2_000_000_000L) |> ignore
 
     let app = builder.Build()
+    app.Use(Func<HttpContext, RequestDelegate, Task>(Lan.guard)) |> ignore
+    app.MapPost("/lan/login", Func<HttpContext, Task<IResult>>(Lan.login)) |> ignore
+    // Solo el propio PC puede ver el PIN y las direcciones
+    app.MapGet("/api/lan", Func<HttpContext, IResult>(fun ctx ->
+        if not (Lan.isLocal ctx) then Results.StatusCode 403
+        else
+            Results.Ok {| enabled = lanCert.IsSome
+                          pin = Lan.keys.Value.Pin
+                          urls = lanHosts |> Array.map (fun h -> $"https://%s{h}:%d{lanPort}") |})) |> ignore
+    app.MapGet("/api/lan/qr/{index:int}", Func<HttpContext, IResult>(fun ctx ->
+        let i = int (string ctx.Request.RouteValues["index"])
+        if not (Lan.isLocal ctx) then Results.StatusCode 403
+        elif i < 0 || i >= lanHosts.Length then Results.NotFound()
+        else Results.Text(Lan.qrSvg $"https://%s{lanHosts[i]}:%d{lanPort}", "image/svg+xml"))) |> ignore
     let files = new PhysicalFileProvider(Path.Combine(AppContext.BaseDirectory, "wwwroot"))
     app.UseDefaultFiles(DefaultFilesOptions(FileProvider = files)) |> ignore
     let contentTypes = FileExtensionContentTypeProvider()
     contentTypes.Mappings[".sf3"] <- "application/octet-stream"
-    app.UseStaticFiles(StaticFileOptions(FileProvider = files, ContentTypeProvider = contentTypes)) |> ignore
+    // "no-cache": el navegador (sobre todo el del celular) revisa si hay versión nueva antes de usar su copia
+    app.UseStaticFiles(
+        StaticFileOptions(
+            FileProvider = files,
+            ContentTypeProvider = contentTypes,
+            OnPrepareResponse = fun r -> r.Context.Response.Headers.CacheControl <- "no-cache")) |> ignore
 
     app.MapGet("/api/status", Func<obj>(fun () -> box (status ()))) |> ignore
     app.MapPost("/api/tracks", Func<HttpContext, Task<IResult>>(tracks)) |> ignore

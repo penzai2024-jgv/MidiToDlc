@@ -675,12 +675,14 @@ window.Learn = (() => {
       tunePitch = p;
       const shown = Math.round(tune);
       $("lnHeard").textContent = `${api().noteName(p)} = ${api().latinName(p)}`;
+      $("lnHeard").classList.remove("ln-off");
       $("lnTune").style.setProperty("--cents", String(shown));
       $("lnTune").dataset.state = Math.abs(shown) <= TUNE_OK_CENTS ? "ok" : "off";
       $("lnTuneText").textContent = Math.abs(shown) <= TUNE_OK_CENTS ? "Afinado" : shown > 0 ? `Alto +${shown}` : `Bajo ${shown}`;
     } else {
       tunePitch = null;
-      $("lnHeard").textContent = mic ? "Sin señal" : "Micrófono apagado";
+      $("lnHeard").textContent = mic ? "Sin señal" : "Sin micrófono";
+      $("lnHeard").classList.toggle("ln-off", !mic);
       $("lnTune").dataset.state = "idle";
       $("lnTuneText").textContent = "—";
     }
@@ -1465,6 +1467,7 @@ window.Learn = (() => {
     $("lnStart").hidden = true;
     $("lnResult").hidden = true;
     $("lnTitle").textContent = `${$("title").value || "Canción"} · ${tab.name}`;
+    if (open && navigator.mediaSession && "MediaMetadata" in window) navigator.mediaSession.metadata = new MediaMetadata({ title: $("lnTitle").textContent, artist: "MidiToDlc · Aprende la canción" });
     if (tab.track || api().trackOf(tab)) api().setTrackMuted(tab.trackId, $("lnMute").checked);
     restart();
     if (mission) applyMission();
@@ -1564,6 +1567,8 @@ window.Learn = (() => {
     lastFrame = performance.now();
     if (!tab) return;
     frameId = requestAnimationFrame(frame);
+    bindMediaSession(true);
+    keepAwake(true);
     $("lnBegin").focus();
     navigator.mediaDevices?.enumerateDevices().then(() => fillDevices()).catch(() => {});
   }
@@ -1572,6 +1577,9 @@ window.Learn = (() => {
     const ended = mission;
     if (mission) leaveMission();
     open = false;
+    bindMediaSession(false);
+    keepAwake(false);
+    showMore(false);
     cancelAnimationFrame(frameId);
     const p = api();
     p.pause();
@@ -1703,13 +1711,60 @@ window.Learn = (() => {
 
   function onKey(ev) {
     if (!open || ev.ctrlKey || ev.metaKey) return;
-    if (ev.key === "Escape") { ev.preventDefault(); close(); return; }
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      // Esc cierra primero el panel abierto (Ajustes, Grabar, «⋯»); solo sin paneles sale de la vista
+      const panel = $("learn").querySelector("details[open]");
+      if (panel) panel.open = false;
+      else if ($("lnControls").classList.contains("more-open")) showMore(false);
+      else close();
+      return;
+    }
     if (!$("lnStart").hidden || !$("lnTuner").hidden || ev.target.closest?.("select, input")) return;
-    if (ev.key === " " && !ev.target.closest?.("button")) { ev.preventDefault(); togglePlay(); }
-    else if (ev.key === "ArrowLeft") { ev.preventDefault(); seekTo(api().position() - SEEK_STEP_S); }
+    // Los pedales Bluetooth de pasar página mandan PageDown/PageUp: pedal = reproducir/pausar, el otro = atrás
+    if ((ev.key === " " && !ev.target.closest?.("button")) || ev.key === "PageDown" || ev.key === "MediaPlayPause") { ev.preventDefault(); togglePlay(); }
+    else if (ev.key === "ArrowLeft" || ev.key === "PageUp") { ev.preventDefault(); seekTo(api().position() - SEEK_STEP_S); }
     else if (ev.key === "ArrowRight") { ev.preventDefault(); seekTo(api().position() + SEEK_STEP_S); }
     else if (ev.key.toLowerCase() === "r") restart();
     else if (ev.key.toLowerCase() === "l") toggleLoop();
+  }
+
+  /* En el celular solo quedan a la vista Play, −5 s, Tramo y el tiempo; el resto vive detrás de «⋯» */
+  function showMore(on) {
+    $("lnControls").classList.toggle("more-open", on);
+    $("lnMore").setAttribute("aria-expanded", String(on));
+    $("lnMore").textContent = on ? "✕" : "⋯";
+    $("lnMore").setAttribute("aria-label", on ? "Cerrar los demás controles" : "Más controles");
+  }
+
+  /* Mientras la vista está abierta la pantalla no se apaga: tocando no se toca el celular.
+     El navegador suelta el bloqueo al cambiar de app o apagar la pantalla, por eso se pide otra vez al volver */
+  let wakeLock = null;
+  async function keepAwake(on) {
+    if (!on) { wakeLock?.release().catch(() => {}); wakeLock = null; return; }
+    if (!("wakeLock" in navigator) || wakeLock || document.visibilityState !== "visible") return;
+    try {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => { wakeLock = null; });
+    } catch { wakeLock = null; /* batería baja o el navegador no lo permite: se apaga como siempre */ }
+  }
+
+  /* Botón de pausa de audífonos, pedales y controles Bluetooth, y la notificación del celular */
+  function bindMediaSession(on) {
+    const ms = navigator.mediaSession;
+    if (!ms) return;
+    const handlers = {
+      play: () => { if (!api().isPlaying() || waiting) togglePlay(); },
+      pause: () => { if (api().isPlaying()) togglePlay(); },
+      seekbackward: () => seekTo(api().position() - SEEK_STEP_S),
+      seekforward: () => seekTo(api().position() + SEEK_STEP_S),
+      previoustrack: () => seekTo(api().position() - SEEK_STEP_S),
+      nexttrack: () => toggleLoop(),
+    };
+    for (const [action, fn] of Object.entries(handlers)) {
+      try { ms.setActionHandler(action, on ? fn : null); } catch { /* acción no soportada en este navegador */ }
+    }
+    if (on && "MediaMetadata" in window) ms.metadata = new MediaMetadata({ title: $("lnTitle").textContent, artist: "MidiToDlc · Aprende la canción" });
   }
 
   /* Los paneles de Ajustes y Grabar se abren hacia arriba desde su botón: se corren para que no se salgan de la pantalla */
@@ -1717,6 +1772,12 @@ window.Learn = (() => {
   function fitPanel(details) {
     const body = details.querySelector(".ln-settings-body");
     if (!details.open || !body) return;
+    if (matchMedia("(pointer: coarse)").matches) {
+      // En el celular el panel es una hoja inferior (CSS) y solo hay una abierta a la vez
+      body.style.left = body.style.maxHeight = "";
+      document.querySelectorAll("#learn details.ln-settings[open]").forEach(d => { if (d !== details) d.open = false; });
+      return;
+    }
     body.style.left = "0px";
     body.style.maxHeight = `${Math.max(160, details.getBoundingClientRect().top - 10 - PANEL_MARGIN)}px`;
     const r = body.getBoundingClientRect();
@@ -1735,6 +1796,7 @@ window.Learn = (() => {
     });
     window.addEventListener("resize", () => document.querySelectorAll("#learn details.ln-settings[open]").forEach(fitPanel));
     $("lnClose").addEventListener("click", close);
+    $("lnMore").addEventListener("click", () => showMore(!$("lnControls").classList.contains("more-open")));
     $("lnStartClose").addEventListener("click", close);
     $("lnBegin").addEventListener("click", () => begin(true));
     $("lnNoMic").addEventListener("click", () => begin(false));
@@ -1825,6 +1887,7 @@ window.Learn = (() => {
     });
     canvas.addEventListener("pointercancel", () => { drag = null; });
     document.addEventListener("keydown", onKey);
+    document.addEventListener("visibilitychange", () => { if (open) keepAwake(true); });
   }
 
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
