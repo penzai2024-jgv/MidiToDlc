@@ -7,9 +7,8 @@ open System.IO
 open System.IO.Compression
 open System.Text.Json
 
-/// Dónde la app de práctica busca paquetes nuevos al abrirse
+/// La app de práctica del celular (carpeta android del repo)
 let AppId = "com.miditodlc.practica"
-let PhoneInbox = $"/sdcard/Android/data/%s{AppId}/files/inbox/"
 
 let private json = JsonSerializerOptions(JsonSerializerDefaults.Web)
 

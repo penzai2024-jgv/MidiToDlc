@@ -28,5 +28,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Entrada de paquetes desde el PC por adb; InboxProvider rechaza a cualquier otra app -->
+        <provider
+            android:name=".InboxProvider"
+            android:authorities="com.miditodlc.practica.inbox"
+            android:exported="true" />
     </application>
 </manifest>

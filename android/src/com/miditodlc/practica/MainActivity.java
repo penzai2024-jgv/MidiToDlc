@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -52,6 +53,7 @@ import java.util.zip.ZipInputStream;
  * en files/songs/(id)/. Lo que la página escribe (POST) lo resuelve offline.js dentro de la página.
  */
 public class MainActivity extends Activity {
+    private static final String TAG = "MidiToDlc";
     private static final String HOST = "appassets.androidplatform.net";
     private static final String HOME = "https://" + HOST + "/index.html";
     private static final int REQUEST_MEDIA = 1;
@@ -67,16 +69,29 @@ public class MainActivity extends Activity {
     private File inboxDir;
     private PermissionRequest pendingPermission;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private static MainActivity current;   // la pantalla abierta, para avisarle que llegó un paquete
+
+    /** Llegó un paquete por adb: si la app está abierta, aparece en la lista sin tener que volver a entrar */
+    static void inboxChanged() {
+        MainActivity a = current;
+        if (a != null && a.web != null && a.unpackInbox() > 0)
+            a.web.evaluateJavascript("window.Offline && window.Offline.songsChanged()", null);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (current == this) current = null;
+        super.onDestroy();
+    }
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        File root = getExternalFilesDir(null);
-        if (root == null) root = getFilesDir();
-        songsDir = new File(root, "songs");
-        inboxDir = new File(root, "inbox");
+        // Memoria interna: Android/data a veces le niega el acceso a la propia app (ver InboxProvider)
+        songsDir = new File(getFilesDir(), "songs");
         songsDir.mkdirs();
-        inboxDir.mkdirs();
+        inboxDir = InboxProvider.inbox(this);
+        current = this;
         unpackInbox();
 
         web = new WebView(this);
@@ -223,7 +238,7 @@ public class MainActivity extends Activity {
         for (File d : dirs) {
             try {
                 list.put(new JSONObject(readText(new File(d, "song.json"))));
-            } catch (Exception ignored) { /* paquete a medias: no se muestra */ }
+            } catch (Exception ex) { Log.e(TAG, "canción ilegible " + d, ex); }
         }
         return list;
     }
@@ -328,7 +343,8 @@ public class MainActivity extends Activity {
             try (InputStream in = new FileInputStream(f)) {
                 unpack(in);
                 ok++;
-            } catch (Exception ignored) {
+            } catch (Exception ex) {
+                Log.e(TAG, "no se pudo abrir " + f, ex);
                 // Un paquete dañado se descarta igual, para no intentar abrirlo en cada arranque
             }
             f.delete();

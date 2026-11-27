@@ -607,7 +607,7 @@ let private songPackage (ctx: HttpContext) : Task<IResult> =
                     |> Array.choose id
                 let path = SongPackage.build song (songJson song) lyrics tracks preview (if String.IsNullOrWhiteSpace song.Title then song.Id else song.Title)
                 if string ctx.Request.Query["to"] = "usb" then
-                    let sent = PhoneAdb.sendToApp SongPackage.AppId path SongPackage.PhoneInbox
+                    let sent = PhoneAdb.sendToApp SongPackage.AppId path
                     try Directory.Delete(Path.GetDirectoryName path, true) with _ -> ()
                     match sent with
                     | Ok model -> return Results.Ok {| ok = true; model = model |}

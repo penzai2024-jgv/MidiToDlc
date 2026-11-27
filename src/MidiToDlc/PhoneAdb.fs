@@ -49,6 +49,23 @@ let private adb (args: string list) =
 
 let private shell (command: string) = adb [ "shell"; command ]
 
+/// Corre adb dándole un archivo por la entrada estándar (exec-in: sin conversiones, el binario llega tal cual)
+let private adbWithFile (args: string list) (localPath: string) =
+    let info = ProcessStartInfo(adbPath (), CreateNoWindow = true, UseShellExecute = false, RedirectStandardInput = true,
+                                RedirectStandardOutput = true, RedirectStandardError = true)
+    for a in args do info.ArgumentList.Add a
+    use proc = Process.Start info
+    let errors = proc.StandardError.ReadToEndAsync()
+    let output = proc.StandardOutput.ReadToEndAsync()
+    do
+        use file = File.OpenRead localPath
+        file.CopyTo proc.StandardInput.BaseStream
+        proc.StandardInput.Close()
+    proc.WaitForExit()
+    let said = (output.Result + " " + errors.Result).Trim()
+    // content write avisa los errores por escrito aunque termine con código 0
+    if proc.ExitCode <> 0 || said.Contains "Exception" || said.Contains "Error" then failwithf "adb: %s" said
+
 type Device = { Serial: string; Model: string }
 
 /// El celular conectado, o por qué no se puede usar
@@ -67,10 +84,9 @@ let device () =
     | None ->
         Error "No veo el celular. Conéctalo por USB con la depuración USB activa (la misma que usa scrcpy)."
 
-/// Copia un paquete de canción a la carpeta de la app de práctica y la abre para que lo importe.
-/// La carpeta la crea la app al abrirse: si todavía no existe, se abre la app una vez y se vuelve a intentar.
-let sendToApp (appId: string) (localPath: string) (phoneDir: string) =
-    let openApp () = adb [ "shell"; $"am start -W -n %s{appId}/.MainActivity" ] |> ignore
+/// Entrega un paquete de canción a la app de práctica (por su InboxProvider, que solo acepta lo que llega por adb)
+/// y la abre para que lo importe. No se usa Android/data: Android a veces le niega a la propia app el acceso a esa carpeta.
+let sendToApp (appId: string) (localPath: string) =
     match device () with
     | Error why -> Error why
     | Ok d ->
@@ -78,11 +94,9 @@ let sendToApp (appId: string) (localPath: string) (phoneDir: string) =
             if not ((shell $"pm path %s{appId}").Contains "package:") then
                 Error "Falta la app MidiToDlc Práctica en el celular: instálala con el script build.ps1 de la carpeta android (opción -Install)."
             else
-                try adb [ "push"; localPath; phoneDir ] |> ignore
-                with _ ->
-                    openApp ()
-                    adb [ "push"; localPath; phoneDir ] |> ignore
-                openApp ()
+                let name = $"""cancion-%s{DateTime.Now.ToString "yyyyMMddHHmmss"}.mtd"""
+                adbWithFile [ "exec-in"; "content"; "write"; "--uri"; $"content://%s{appId}.inbox/%s{name}" ] localPath |> ignore
+                adb [ "shell"; $"am start -n %s{appId}/.MainActivity" ] |> ignore
                 Ok d.Model
         with e -> Error e.Message
 
