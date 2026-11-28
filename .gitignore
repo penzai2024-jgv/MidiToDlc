@@ -13,6 +13,11 @@ TEST/
 # Herramientas locales
 .arena/
 .claude/
+.impeccable/
+
+# Instaladores de programas de terceros: no se redistribuyen
+*.exe
+*.msi
 
 # APK de práctica (se arma con android/build.ps1)
 android/build/

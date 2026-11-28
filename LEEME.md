@@ -182,4 +182,12 @@ dotnet publish src\MidiToDlc -c Release -r win-x64 --self-contained true -o app
 - [SpessaSynth](https://github.com/spessasus/spessasynth_lib) 4.3.14, Apache-2.0: reproduce los instrumentos reales. Está en `src/MidiToDlc/wwwroot/vendor`.
 - [MuseScore General](https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/) 0.2, MIT: banco de sonidos, basado en Fluid R3. Está en `src/MidiToDlc/wwwroot/vendor/soundfont`.
 
-Úsalo solo con fines personales: compartir canciones con audio protegido por derechos de autor puede traer problemas legales.
+La lista completa de componentes de terceros y sus licencias está en [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+
+## Licencia
+MidiToDlc es software libre bajo la [GNU GPL versión 3](LICENSE): puedes usarlo, estudiarlo, modificarlo y redistribuirlo, también con fines comerciales, siempre que las versiones que distribuyas sigan bajo la GPLv3 y con su código fuente disponible.
+
+## Aviso legal
+- Rocksmith es una marca registrada de Ubisoft Entertainment. MidiToDlc es un proyecto independiente de la comunidad: **no está afiliado a Ubisoft, ni patrocinado ni aprobado por Ubisoft**. El nombre del juego se usa solo para indicar compatibilidad.
+- MidiToDlc no incluye, aloja ni distribuye canciones, audios ni contenido del juego. Cada persona es responsable de los archivos que usa y de tener derecho a usarlos.
+- Úsalo solo con fines personales: compartir canciones con audio protegido por derechos de autor puede traer problemas legales.
