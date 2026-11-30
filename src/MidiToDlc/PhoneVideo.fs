@@ -294,16 +294,54 @@ type Job =
 
 /// Qué fracción de las muestras del celular está pegada al máximo: si la salida de la interfaz entra
 /// muy fuerte al micrófono del celular, el sonido se rompe ya en el celular y aquí no se puede arreglar
-let private clippedShare (path: string) =
+/// Lo que mide volumedetect de ffmpeg: n_samples, max_volume, mean_volume (dB), histogram_0db…
+let private volumeStats (path: string) =
     use proc = startTool "ffmpeg" [ "-hide_banner"; "-nostdin"; "-i"; path; "-vn"; "-af"; "volumedetect"; "-f"; "null"; "-" ]
     let log = proc.StandardError.ReadToEnd()
     proc.WaitForExit()
-    let number (key: string) =
+    fun (key: string) ->
         // ffmpeg puede informar dos veces (la primera en cero): vale la última
         let found = Regex.Matches(log, key + @":\s*(-?[0-9.]+)")
-        if found.Count > 0 then Double.Parse(found[found.Count - 1].Groups[1].Value, Globalization.CultureInfo.InvariantCulture) else 0.0
+        if found.Count > 0 then Some(Double.Parse(found[found.Count - 1].Groups[1].Value, Globalization.CultureInfo.InvariantCulture)) else None
+
+let private clippedShare (path: string) =
+    let stat = volumeStats path
+    let number key = stat key |> Option.defaultValue 0.0
     let samples = number "n_samples"
     if samples > 0.0 && number "max_volume" >= -0.1 then number "histogram_0db" / samples else 0.0
+
+type Check =
+    { HasAudio: bool        // el video trae pista de sonido
+      PeakDb: float         // el pico del sonido, en dB (−91 = silencio digital)
+      MeanDb: float
+      Clipped: float        // fracción de muestras pegadas al máximo
+      Frame: string }       // un cuadro del video, en JPEG como data URL ("" si no se pudo)
+
+/// Revisa una toma de prueba: si se oye algo y cómo se ve. Luego la borra.
+let check (name: string) =
+    let path = pathOf name
+    try
+        let stat = volumeStats path
+        let samples = stat "n_samples" |> Option.defaultValue 0.0
+        let peak = stat "max_volume" |> Option.defaultValue -91.0
+        let framePath = Path.ChangeExtension(path, ".jpg")
+        // A mitad de la toma: al principio algunas cámaras entregan cuadros oscuros mientras ajustan la luz
+        use proc = startTool "ffmpeg" [ "-hide_banner"; "-nostdin"; "-y"; "-ss"; "1.5"; "-i"; path; "-frames:v"; "1"; "-vf"; "scale=640:-2"; "-q:v"; "4"; framePath ]
+        proc.StandardError.ReadToEnd() |> ignore
+        proc.WaitForExit()
+        let frame =
+            if File.Exists framePath then
+                let bytes = File.ReadAllBytes framePath
+                File.Delete framePath
+                "data:image/jpeg;base64," + Convert.ToBase64String bytes
+            else ""
+        { HasAudio = samples > 0.0
+          PeakDb = peak
+          MeanDb = stat "mean_volume" |> Option.defaultValue -91.0
+          Clipped = (if samples > 0.0 && peak >= -0.1 then (stat "histogram_0db" |> Option.defaultValue 0.0) / samples else 0.0)
+          Frame = frame }
+    finally
+        try File.Delete path with _ -> ()
 
 let private jobs = ConcurrentDictionary<string, Job>()
 

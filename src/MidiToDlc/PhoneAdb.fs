@@ -264,6 +264,23 @@ let pullVideo (phonePath: string) =
         | Error why -> Error why
         | Ok _ -> Ok(startPull phonePath)
 
+/// Espera el video que el celular guarda al detener, hasta que el archivo deja de crecer
+let private awaitNewVideo () =
+    let until = DateTime.UtcNow.AddSeconds fileTimeoutS
+    let mutable name = ""
+    while name = "" && DateTime.UtcNow < until do
+        Thread.Sleep settleMs
+        let newest = newestVideo ()
+        if newest <> "" && newest <> session.Before then name <- newest
+    if name = "" then failwith "El celular no guardó ningún video nuevo. ¿Estaba la cámara en modo Video?"
+    let mutable last = -2L
+    let mutable size = sizeOf name
+    while size <> last do
+        last <- size
+        Thread.Sleep settleMs
+        size <- sizeOf name
+    name
+
 /// Termina la toma y trae el video en cuanto el celular acaba de guardarlo
 let stop () =
     tap ()
@@ -272,26 +289,34 @@ let stop () =
     fetches[id] <- f
     Task.Run(fun () ->
         try
-            let until = DateTime.UtcNow.AddSeconds fileTimeoutS
-            let mutable name = ""
-            while name = "" && DateTime.UtcNow < until do
-                Thread.Sleep settleMs
-                let newest = newestVideo ()
-                if newest <> "" && newest <> session.Before then name <- newest
-            if name = "" then failwith "El celular no guardó ningún video nuevo. ¿Estaba la cámara en modo Video?"
-            // Se espera a que el archivo deje de crecer
-            let mutable last = -2L
-            let mutable size = sizeOf name
-            while size <> last do
-                last <- size
-                Thread.Sleep settleMs
-                size <- sizeOf name
-            pull f name
+            pull f (awaitNewVideo ())
         with e ->
             f.Error <- e.Message
             f.State <- "error")
     |> ignore
     id
+
+let private testClipMs = 3000       // lo que dura la toma de prueba: un poco más que lo que tarda la cámara en arrancar
+
+/// Graba una toma corta de prueba, la trae al PC y la borra del celular para no llenar su galería.
+/// Devuelve su nombre en la carpeta de trabajo de PhoneVideo.
+let testClip () =
+    if session.Shutter.IsNone then
+        match prepare () with
+        | Error why -> failwith why
+        | Ok _ -> ()
+    bringCamera ()
+    session.Before <- newestVideo ()
+    tap ()
+    Thread.Sleep testClipMs
+    tap ()
+    let phonePath = awaitNewVideo ()
+    let local, path = PhoneVideo.newFile (Path.GetExtension phonePath)
+    adb [ "pull"; phonePath; path ] |> ignore
+    // Se borra de la galería (MediaStore) y del disco; solo esta toma, que se acaba de confirmar como nueva
+    shell $"content delete --uri content://media/external/video/media --where \"_data='{phonePath}'\"; rm -f '{phonePath}'" |> ignore
+    session.Before <- newestVideo ()
+    local
 
 /// Trae el video más nuevo de la cámara aunque no se haya grabado desde aquí: para la toma hecha a mano en el celular
 let pullNewest () =

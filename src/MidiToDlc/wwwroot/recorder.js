@@ -351,6 +351,9 @@ window.Recorder = (() => {
     $("lnRecToggle").textContent = !on ? (phoneMode() ? "Preparar" : "Encender cámara") : recording ? (phone ? "Detener" : "Detener y guardar") : "Grabar";
     $("lnRecOff").hidden = !on || recording;
     $("lnRecOff").textContent = phone ? "Salir del modo celular" : "Apagar cámara";
+    $("lnRecTest").hidden = !on || recording;
+    $("lnRecTest").disabled = testing;
+    if (!on) $("lnRecTestBox").hidden = true;
     $("lnCamBox").hidden = !on || Boolean(phone);
     $("lnRecMeters").hidden = !on || Boolean(phone);
     $("lnRecWave").hidden = !on || Boolean(phone);
@@ -436,7 +439,7 @@ window.Recorder = (() => {
       if (!reply.ok) throw new Error(reply.error);
       usb = { model: reply.value };
       $("lnPhoneStatus").textContent = `${usb.model}: cámara lista en modo video.`;
-      say("Celular listo. Encuádrate (con scrcpy lo ves en el PC) y pulsa Grabar: el celular empieza a la vez.");
+      say("Celular listo. Encuádrate (con scrcpy lo ves en el PC), pulsa «Probar sonido e imagen» tocando algo, y luego Grabar: el celular empieza a la vez.");
     } catch (e) {
       usb = null;
       $("lnPhoneStatus").textContent = "";
@@ -719,6 +722,99 @@ window.Recorder = (() => {
     return linking;
   }
 
+  /* ---------- Prueba antes de grabar: unos segundos para saber si llega el sonido y cómo se ve ---------- */
+  const TEST_MS = 2000;            // con la cámara del PC
+  const SILENT_DB = -50;           // por debajo de esto no llega nada (un micrófono en el cuarto da más)
+  const QUIET_DB = -30;            // por debajo de esto llega, pero muy bajo
+  const DARK = 0.06;               // brillo promedio (0 a 1) de una imagen casi negra
+  let testing = false;
+
+  function audioVerdict(peakDb, clipped) {
+    const level = `pico ${Number.isFinite(peakDb) ? peakDb.toFixed(0) : "−∞"} dB`;
+    if (!(peakDb > SILENT_DB)) return ["bad", phone
+      ? `No llega sonido (${level}). Revisa que el cable de la interfaz vaya a la entrada de MICRÓFONO del adaptador del celular, no a la de audífonos, y que la salida de la interfaz tenga volumen.`
+      : `No llega sonido (${level}). Revisa la entrada elegida en «Audio» y la perilla de ganancia de la interfaz.`];
+    if (clipped) return ["warn", `El sonido llega saturado (${level}). Baja la salida de la interfaz${phone ? " o usa un cable atenuador" : ""}.`];
+    if (peakDb < QUIET_DB) return ["warn", `Llega sonido, pero muy bajo (${level}). Sube la salida de la interfaz.`];
+    return ["ok", `Sonido OK (${level}).`];
+  }
+
+  /* Brillo promedio de la imagen, para avisar si la cámara está tapada o a oscuras */
+  function brightness(source) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 32;
+    const g = c.getContext("2d");
+    g.drawImage(source, 0, 0, 32, 32);
+    const px = g.getImageData(0, 0, 32, 32).data;
+    let sum = 0;
+    for (let i = 0; i < px.length; i += 4) sum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+    return sum / (px.length / 4) / 255;
+  }
+
+  async function showTest(frameUrl, items, judgeImage = true) {
+    const img = $("lnRecTestImg");
+    if (!judgeImage) {
+      // la prueba no llegó a grabar: solo se dice por qué
+    } else if (frameUrl) {
+      img.src = frameUrl;
+      await img.decode().catch(() => {});
+      items.push(brightness(img) < DARK
+        ? ["warn", "La imagen sale casi negra: ¿la cámara está tapada o el lugar muy oscuro?"]
+        : ["ok", "Imagen OK: así se ve el encuadre."]);
+    } else {
+      items.push(["bad", "No pude sacar una imagen de la cámara."]);
+    }
+    img.hidden = !frameUrl;
+    $("lnRecTestList").replaceChildren(...items.map(([kind, text]) => Object.assign(document.createElement("li"), { className: kind, textContent: text })));
+    $("lnRecTestBox").hidden = false;
+    const failed = items.some(([kind]) => kind === "bad");
+    say(failed ? "La prueba encontró un problema: corrígelo antes de grabar." : "Prueba lista. Si todo está bien, pulsa Grabar.");
+  }
+
+  /* El celular graba 3 s con su cámara, el video se trae, se mide y se borra de su galería */
+  async function testPhone() {
+    if (!usb) { say("Buscando el celular por USB…"); await autoLink().catch(() => {}); }
+    if (!usb) { say("Conecta el celular por USB para probarlo."); return; }
+    say("Probando: toca o habla unos segundos mientras el celular graba…");
+    const reply = await usbCall("/test").catch(() => ({ ok: false, error: "El programa no respondió." }));
+    if (!reply.ok) { await showTest("", [["bad", reply.error]], false); return; }
+    const r = reply.value;
+    const items = [r.hasAudio ? audioVerdict(r.peakDb, r.clipped >= 0.001) : ["bad", "El video del celular no trae sonido."]];
+    await showTest(r.frame, items);
+  }
+
+  /* Con la cámara del PC se mide lo que entra durante 2 s y se toma un cuadro de la cámara */
+  async function testCamera() {
+    say("Probando: toca o habla dos segundos…");
+    let top = 0;
+    const until = performance.now() + TEST_MS;
+    while (performance.now() < until && mix) {
+      top = Math.max(top, peak(mix.raw));
+      await pause(50);
+    }
+    if (!mix) return;
+    const video = $("lnCam");
+    const live = camera?.getVideoTracks()[0]?.readyState === "live" && video.videoWidth > 0;
+    let frameUrl = "";
+    if (live) {
+      const c = document.createElement("canvas");
+      c.width = 640;
+      c.height = Math.round(640 * video.videoHeight / video.videoWidth);
+      c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+      frameUrl = c.toDataURL("image/jpeg", 0.8);
+    }
+    await showTest(frameUrl, [audioVerdict(toDb(top), top >= CLIP)]);
+  }
+
+  async function runTest() {
+    if (testing || isRecording()) return;
+    testing = true;
+    $("lnRecTestBox").hidden = true;
+    render();
+    try { await (phone ? testPhone() : testCamera()); }
+    finally { testing = false; render(); }
+  }
+
   async function start() {
     if (phone) {
       if (!usb) { say("Buscando el celular por USB…"); await autoLink().catch(() => {}); }
@@ -809,6 +905,7 @@ window.Recorder = (() => {
       render();
     });
     $("lnRecOff").addEventListener("click", turnOff);
+    $("lnRecTest").addEventListener("click", runTest);
     $("lnRecHide").addEventListener("click", () => { $("lnRecBox").open = false; });
     $("lnCamTab").addEventListener("click", () => {
       const hidden = $("lnCamBox").classList.toggle("collapsed");

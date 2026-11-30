@@ -692,9 +692,22 @@ let private psarcOpen (ctx: HttpContext) : Task<IResult> =
                 return Results.BadRequest {| error = String.Join(" ", errorMessages e |> List.distinct) |}
     }
 
+/// Brave si está instalado (en este PC Chrome se cae al arrancar con la aceleración gráfica); si no, el navegador predeterminado
+let private braveExe () =
+    [ Environment.SpecialFolder.ProgramFiles; Environment.SpecialFolder.ProgramFilesX86; Environment.SpecialFolder.LocalApplicationData ]
+    |> List.map (fun root -> Path.Combine(Environment.GetFolderPath root, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"))
+    |> List.tryFind File.Exists
+
 let private openInBrowser (url: string) =
-    try Diagnostics.Process.Start(Diagnostics.ProcessStartInfo(url, UseShellExecute = true)) |> ignore
-    with _ -> ()
+    try
+        match braveExe () with
+        | Some exe ->
+            let info = Diagnostics.ProcessStartInfo(exe, UseShellExecute = false)
+            info.ArgumentList.Add url
+            Diagnostics.Process.Start info |> ignore
+        | None -> Diagnostics.Process.Start(Diagnostics.ProcessStartInfo(url, UseShellExecute = true)) |> ignore
+    with e ->
+        printfn "No pude abrir el navegador (%s). Ábrelo tú en %s" e.Message url
 
 /// Si ya hay un MidiToDlc abierto en ese puerto, abrirlo otra vez solo muestra la página: no se puede usar el mismo puerto dos veces.
 let private alreadyRunning (url: string) =
@@ -849,6 +862,7 @@ let run (port: int) (openBrowser: bool) =
     app.MapPost("/api/phone/usb/prepare", Func<IResult>(fun () -> usbResult (PhoneAdb.prepare ()))) |> ignore
     app.MapPost("/api/phone/usb/start", Func<IResult>(fun () -> usbAction PhoneAdb.start)) |> ignore
     app.MapPost("/api/phone/usb/stop", Func<IResult>(fun () -> usbAction PhoneAdb.stop)) |> ignore
+    app.MapPost("/api/phone/usb/test", Func<IResult>(fun () -> usbAction (fun () -> PhoneVideo.check (PhoneAdb.testClip ())))) |> ignore
     app.MapGet("/api/phone/usb/videos", Func<IResult>(fun () -> usbAction (fun () -> match PhoneAdb.device () with Ok _ -> PhoneAdb.videos () |> Array.truncate 15 | Error why -> failwith why))) |> ignore
     app.MapPost("/api/phone/usb/pull", Func<HttpContext, IResult>(fun ctx -> usbResult (PhoneAdb.pullVideo (string ctx.Request.Query["path"])))) |> ignore
     app.MapPost("/api/phone/usb/newest", Func<IResult>(fun () -> usbResult (PhoneAdb.pullNewest ()))) |> ignore
@@ -862,7 +876,5 @@ let run (port: int) (openBrowser: bool) =
     let url = $"http://localhost:%d{port}"
     printfn "MidiToDlc abierto en %s  (cierra esta ventana para salir)" url
     if openBrowser then
-        app.Lifetime.ApplicationStarted.Register(fun () ->
-            try Diagnostics.Process.Start(Diagnostics.ProcessStartInfo(url, UseShellExecute = true)) |> ignore
-            with _ -> ()) |> ignore
+        app.Lifetime.ApplicationStarted.Register(fun () -> openInBrowser url) |> ignore
     app.Run()

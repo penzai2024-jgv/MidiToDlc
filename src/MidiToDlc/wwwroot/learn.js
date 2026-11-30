@@ -1112,6 +1112,7 @@ window.Learn = (() => {
     $("lnSummary").textContent = verdict.title || "¡Misión cumplida!";
     $("lnDetails").textContent = verdict.text || "";
     $("lnRunNote").textContent = verdict.note || "";
+    $("lnTip").textContent = "";
     $("lnStudyBack").focus();
   }
 
@@ -1130,6 +1131,7 @@ window.Learn = (() => {
 
   function offerWeakStretch() {
     const weak = weakestStretch();
+    showTip(weak);
     $("lnWeak").hidden = !weak;
     if (!weak) return;
     $("lnWeak").dataset.from = weak.from;
@@ -1145,6 +1147,77 @@ window.Learn = (() => {
     $("lnTuning").textContent = `Afina así, de la cuerda grave a la aguda: ${names}.`;
     prepareTab();
     renderRecords();
+    renderTheory();
+  }
+
+  /* ---------- Teoría en esta canción ---------- */
+  const LISTEN_BARS = 2;
+  let theory = null;           // { notes, barStart, analysis }: la línea del instrumento elegido y lo que usa
+  let listenUntil = null;      // fin del pedazo que suena desde una tarjeta de teoría
+
+  function analyzeTab() {
+    const off = api().offsetS();
+    const beats = api().beats().map(b => ({ t: b[0] / 1000 + off, bar: Boolean(b[1]) }));
+    const bars = beats.filter(b => b.bar).map(b => b.t);
+    const barOf = (t) => {
+      if (bars.length < 2) return Math.floor(t / FALLBACK_BAR_S);
+      let lo = 0, hi = bars.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (bars[mid] <= t + 0.02) lo = mid; else hi = mid - 1; }
+      return lo;
+    };
+    const notes = tab.notes
+      .map(([ms, dur, string, fret, pitch]) => ({ t: ms / 1000 + off, dur: dur / 1000, string, fret, pitch }))
+      .sort((a, b) => a.t - b.t);
+    notes.forEach(n => { n.bar = barOf(n.t); });
+    const barCount = notes.length ? notes[notes.length - 1].bar + 1 : 0;
+    const barStart = (i) => (bars.length < 2 ? i * FALLBACK_BAR_S : bars[i] ?? bars[bars.length - 1]);
+    return { notes, barStart, analysis: window.Theory ? window.Theory.analyze({ notes, barCount, beats }) : null };
+  }
+
+  function listenFrom(bar) {
+    const from = theory.barStart(bar);
+    listenUntil = theory.barStart(bar + LISTEN_BARS);
+    if (!(listenUntil > from)) listenUntil = from + LISTEN_BARS * FALLBACK_BAR_S;
+    api().seek(from);
+    api().play();
+    const watch = () => {
+      if (listenUntil == null) return;
+      if (!api().isPlaying()) { listenUntil = null; return; }
+      if (api().position() >= listenUntil) { listenUntil = null; api().pause(); return; }
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  }
+
+  function renderTheory() {
+    theory = analyzeTab();
+    const cards = window.Theory ? window.Theory.concepts(theory.analysis) : [];
+    $("lnTheory").hidden = !cards.length;
+    $("lnTheoryList").replaceChildren(...cards.map(c => {
+      const card = document.createElement("div");
+      card.className = "ln-theory-card";
+      const level = document.createElement("small");
+      level.textContent = `Nivel ${c.level} · ${c.levelName}`;
+      const title = document.createElement("b");
+      title.textContent = c.title;
+      const text = document.createElement("p");
+      text.textContent = c.text;
+      card.append(level, title, text);
+      if (c.bar != null) {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "btn mini";
+        b.textContent = `Escuchar el compás ${c.bar + 1}`;
+        b.addEventListener("click", () => listenFrom(c.bar));
+        card.append(b);
+      }
+      return card;
+    }));
+  }
+
+  /* El consejo para la parte donde más fallaste, según lo que tiene esa parte */
+  function showTip(weak) {
+    const notes = weak && theory ? theory.notes.filter(n => n.t >= weak.from && n.t < weak.to) : [];
+    $("lnTip").textContent = notes.length && window.Theory ? `Consejo: ${window.Theory.tip(theory.analysis, notes)}` : "";
   }
 
   const levelName = (choice) => choice === "auto" ? "Adaptable" : choice === ALL_NOTES ? "Todas las notas" : `Nivel ${choice}`;
@@ -1483,6 +1556,7 @@ window.Learn = (() => {
     $("lnStars").textContent = "";
     $("lnStars").removeAttribute("aria-label");
     $("lnRunNote").textContent = "";
+    $("lnTip").textContent = "";
     if (!s) {
       $("lnSummary").textContent = "Terminaste la canción. Con el micrófono encendido verás cuántas notas acertaste.";
       $("lnDetails").textContent = "";

@@ -378,6 +378,15 @@
   .ln-phone-videos[hidden] { display: none; }
   .ln-phone-videos .btn { justify-content: flex-start; text-align: left; font-variant-numeric: tabular-nums; }
   .ln-phone-status { margin: 0; font-size: 13px; color: var(--ink-2); }
+  .ln-rec-test { display: grid; gap: 8px; max-width: 360px; }
+  .ln-rec-test[hidden], #lnRecTest[hidden] { display: none; }
+  .ln-rec-test img { width: 100%; border-radius: 6px; background: #000; }
+  .ln-rec-test img[hidden] { display: none; }
+  .ln-rec-test ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 14px; }
+  .ln-rec-test li::before { display: inline-block; width: 1.4em; font-weight: 700; }
+  .ln-rec-test li.ok::before { content: "✓"; color: var(--ok); }
+  .ln-rec-test li.warn::before { content: "!"; color: var(--warn); }
+  .ln-rec-test li.bad::before { content: "✗"; color: var(--bad); }
   .ln-rec-import[hidden], #lnRecSyncRow[hidden] { display: none; }
   /* De −48 a 0 dB: verde hasta −12, amarillo hasta −6, rojo al final. Lo que no suena queda tapado */
   .ln-vu { --level: 0; --peak: 0; grid-column: 1 / -1; position: relative; height: 9px; border-radius: 2px; background: linear-gradient(90deg, #7cf29a 0 75%, #f2c12e 75% 87.5%, #ff5a4f 87.5%); overflow: hidden; }
@@ -409,6 +418,16 @@
   .ln-stars { margin: 0 0 4px; font-size: 34px; line-height: 1.1; letter-spacing: 3px; color: #ffd23c; }
   .ln-stars:empty, .ln-run-note:empty { display: none; }
   .ln-run-note { margin: 8px 0 0; font-size: 13.5px; font-weight: 600; color: var(--ink); }
+  .ln-theory { margin: 0 0 14px; border: 1px solid var(--line); border-radius: var(--r); padding: 8px 12px; }
+  .ln-theory summary { cursor: pointer; font-size: 13.5px; font-weight: 600; }
+  .ln-theory-list { display: grid; gap: 10px; margin-top: 10px; max-height: 260px; overflow: auto; }
+  .ln-theory-card { display: grid; gap: 2px; }
+  .ln-theory-card small { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
+  .ln-theory-card b { font-size: 13.5px; }
+  .ln-theory-card p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+  .ln-theory-card .btn { justify-self: start; margin-top: 4px; }
+  .ln-tip { margin: 8px 0 0; font-size: 13.5px; line-height: 1.45; color: var(--ink-2); }
+  .ln-tip:empty { display: none; }
   @media (max-width: 640px) {
     .ln-numbers { gap: 10px; }
     .ln-numbers b { font-size: 18px; }
@@ -1162,6 +1181,11 @@
         <label id="lnRecAlphaRow" title="Qué tanto se ve el juego sobre la cámara">Opacidad <input type="range" id="lnRecAlpha" min="10" max="100" step="5" value="60"></label>
         <button type="button" id="lnRecToggle" class="btn mini">Encender cámara</button>
         <button type="button" id="lnRecOff" class="btn mini" hidden>Apagar cámara</button>
+        <button type="button" id="lnRecTest" class="btn mini" hidden title="Graba unos segundos de prueba y te dice si llega el sonido y cómo se ve la cámara, antes de la toma de verdad. Toca o habla mientras prueba">Probar sonido e imagen</button>
+        <div class="ln-rec-test" id="lnRecTestBox" hidden>
+          <img id="lnRecTestImg" alt="Cuadro de la toma de prueba" hidden>
+          <ul id="lnRecTestList" role="status"></ul>
+        </div>
         <button type="button" id="lnPhoneReuse" class="btn mini" hidden title="Si la sesión se cerró o se dañó: eliges un video que ya grabaste con el celular y se le pone la tab encima">Usar un video ya grabado del celular</button>
         <div class="ln-phone-videos" id="lnPhoneVideos" hidden></div>
         <div class="ln-phone" id="lnPhoneBox" hidden title="Con el celular Android conectado por USB y la depuración USB activa, como para scrcpy">
@@ -1203,6 +1227,10 @@
       <option value="4">Nivel 4</option>
     </select>
     <div class="ln-records" id="lnRecords"></div>
+    <details class="ln-theory" id="lnTheory" hidden>
+      <summary>Teoría en esta canción</summary>
+      <div class="ln-theory-list" id="lnTheoryList"></div>
+    </details>
     <label class="f" for="lnMicStart">Entrada de audio</label>
     <select id="lnMicStart"><option value="">Micrófono predeterminado</option></select>
     <p class="hint">Sirve el micrófono o el cable de tu instrumento. Usa audífonos: si la canción se oye por los parlantes, el micrófono también la capta y puede contar notas que no tocaste.</p>
@@ -1233,6 +1261,7 @@
     <p class="ln-big" id="lnSummary"></p>
     <p class="hint" id="lnDetails"></p>
     <p class="ln-run-note" id="lnRunNote"></p>
+    <p class="ln-tip" id="lnTip"></p>
     <div class="ln-actions">
       <button type="button" id="lnAgain" class="btn go">Otra vez</button>
       <button type="button" id="lnWeak" class="btn ghost" hidden></button>
@@ -1268,6 +1297,7 @@
 <script src="vendor/spessasynth_lib.min.js" defer></script>
 <script src="sampler.js" defer></script>
 <script src="pitch.js" defer></script>
+<script src="theory.js" defer></script>
 <script src="learn.js" defer></script>
 <script src="study.js" defer></script>
 <script src="study-tools.js" defer></script>

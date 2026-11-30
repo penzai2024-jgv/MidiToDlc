@@ -6,9 +6,6 @@ window.StudyTools = (() => {
   const PROPOSE_BARS = 8;
   const NEXT_QUESTION_MS = 1100;
   const KINDS = ["Intro", "Verso", "Pre-coro", "Coro", "Puente", "Solo", "Interludio", "Outro"];
-  // Perfiles de Krumhansl: qué tanto pesa cada grado en una tonalidad mayor y en una menor
-  const MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
-  const MINOR = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
 
   const api = () => window.Preview.learn;
   const letter = (p) => api().noteName(p).replace(/-?\d+$/, "");
@@ -271,25 +268,8 @@ window.StudyTools = (() => {
   }
 
   /* ---------- 6. Armonía ---------- */
-  function estimateKey(notes) {
-    const weight = new Array(12).fill(0);
-    notes.forEach(n => { weight[n.pitch % 12] += Math.min(n.dur, 2) + 0.05; });
-    const corr = (profile, tonic) => {
-      const xs = weight, ys = weight.map((_, i) => profile[(i - tonic + 12) % 12]);
-      const mx = xs.reduce((s, v) => s + v, 0) / 12, my = ys.reduce((s, v) => s + v, 0) / 12;
-      let num = 0, dx = 0, dy = 0;
-      for (let i = 0; i < 12; i++) { num += (xs[i] - mx) * (ys[i] - my); dx += (xs[i] - mx) ** 2; dy += (ys[i] - my) ** 2; }
-      return num / Math.sqrt(dx * dy || 1);
-    };
-    let best = { tonic: 0, minor: false, r: -Infinity };
-    for (let tonic = 0; tonic < 12; tonic++) {
-      [[MAJOR, false], [MINOR, true]].forEach(([profile, minor]) => {
-        const r = corr(profile, tonic);
-        if (r > best.r) best = { tonic, minor, r };
-      });
-    }
-    return best;
-  }
+  /* La misma tonalidad que muestra «Teoría en esta canción» (theory.js) */
+  const estimateKey = (notes) => window.Theory.songKey(notes);
 
   const keyName = (key) => `${api().latinName(key.tonic + 60)} ${key.minor ? "menor" : "mayor"}`;
 
