@@ -290,7 +290,8 @@ type Job =
       mutable OffsetS: float
       mutable File: string
       mutable Error: string
-      mutable Clipped: float }       // qué parte del sonido del celular llegó saturada (0 a 1)
+      mutable Clipped: float         // qué parte del sonido del celular llegó saturada (0 a 1)
+      Audio: string }                // "pc": el de la capa (canción + instrumento); "phone": el del celular
 
 /// Qué fracción de las muestras del celular está pegada al máximo: si la salida de la interfaz entra
 /// muy fuerte al micrófono del celular, el sonido se rompe ya en el celular y aquí no se puede arreglar
@@ -361,8 +362,17 @@ let private uniqueOutput (name: string) =
 
 /// La capa (WebM con transparencia) va encima del video del celular, que se ve completo.
 /// Si los formatos no coinciden (celular vertical y capa horizontal), la capa cabe entera y va abajo.
-/// El sonido es el del celular, que ya trae tu instrumento y la canción juntos.
-let private compose (layerPath: string) (phonePath: string) (offset: float) (target: string) (j: Job) =
+/// El sonido es el del celular o, con pcAudio, el que grabó el PC con la capa: corre con ella y dura lo que el video.
+let private targetPeakDb = -1.0       // el sonido del PC se sube hasta aquí, sin pasarse
+let private maxBoostDb = 24.0
+
+/// Cuánto subir el sonido del PC para que su pico quede en targetPeakDb (nunca se baja)
+let private boostDb (path: string) =
+    match volumeStats path "max_volume" with
+    | Some peak when peak > -90.0 -> max 0.0 (min maxBoostDb (targetPeakDb - peak))
+    | _ -> 0.0
+
+let private compose (layerPath: string) (phonePath: string) (offset: float) (pcAudio: bool) (target: string) (j: Job) =
     let phone, layer = probe phonePath, probe layerPath
     let aspect = float layer.W / float layer.H
     let w, h = even (float phone.W), even (float phone.H)
@@ -377,10 +387,18 @@ let private compose (layerPath: string) (phonePath: string) (offset: float) (tar
         $"[0:v]scale={w}:{h},setsar=1[base];" +
         $"[1:v]format=yuva420p,{shift}scale={lw}:{lh}:flags=lanczos[layer];" +
         "[base][layer]overlay=(W-w)/2:H-h:eof_action=pass:format=auto,format=yuv420p[v]"
+    let delayMs = int (Math.Round(offset * 1000.0))
+    let length = phone.Duration.ToString("0.000", inv)
+    let filter, audioMap =
+        if pcAudio then
+            let wait = if delayMs > 0 then $"adelay={delayMs}:all=1," else ""
+            let gain = (boostDb layerPath).ToString("0.00", inv)
+            filter + $";[1:a]volume={gain}dB,{wait}apad,atrim=0:{length},asetpts=N/SR/TB[a]", "[a]"
+        else filter, "0:a?"
     let args =
         [ "-hide_banner"; "-nostdin"; "-loglevel"; "error"; "-y"; "-i"; phonePath ]
         @ seek @ [ "-c:v"; "libvpx-vp9"; "-i"; layerPath
-                   "-filter_complex"; filter; "-map"; "[v]"; "-map"; "0:a?"
+                   "-filter_complex"; filter; "-map"; "[v]"; "-map"; audioMap
                    "-c:v"; "libx264"; "-preset"; "fast"; "-crf"; "18"; "-g"; "60"
                    "-c:a"; "aac"; "-b:a"; "320k"; "-movflags"; "+faststart"
                    "-progress"; "pipe:1"; "-nostats"; target ]
@@ -399,18 +417,19 @@ let private compose (layerPath: string) (phonePath: string) (offset: float) (tar
         failwithf "ffmpeg no pudo mezclar los videos: %s" (errors.Result.Trim())
 
 /// Empieza a mezclar en segundo plano; se consulta con `job`
-let start (layerName: string) (phoneName: string) (name: string) =
+let start (layerName: string) (phoneName: string) (name: string) (audio: string) =
     let layerPath, phonePath = pathOf layerName, pathOf phoneName
+    let pcAudio = audio = "pc"
     let id = Guid.NewGuid().ToString("N")
-    let j = { State = "aligning"; Progress = 0.0; OffsetS = 0.0; File = ""; Error = ""; Clipped = 0.0 }
+    let j = { State = "aligning"; Progress = 0.0; OffsetS = 0.0; File = ""; Error = ""; Clipped = 0.0; Audio = (if pcAudio then "pc" else "phone") }
     jobs[id] <- j
     Task.Run(fun () ->
         try
-            j.Clipped <- (try clippedShare phonePath with _ -> 0.0)
+            if not pcAudio then j.Clipped <- (try clippedShare phonePath with _ -> 0.0)
             j.OffsetS <- align layerPath phonePath
             j.State <- "mixing"
             let target = uniqueOutput name
-            compose layerPath phonePath j.OffsetS target j
+            compose layerPath phonePath j.OffsetS pcAudio target j
             j.File <- target
             j.Progress <- 1.0
             j.State <- "done"

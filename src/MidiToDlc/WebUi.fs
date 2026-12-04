@@ -729,7 +729,7 @@ let private videoMerge (ctx: HttpContext) : Task<IResult> =
         use! doc = Text.Json.JsonDocument.ParseAsync ctx.Request.Body
         let text (key: string) = match doc.RootElement.TryGetProperty key with | true, v -> v.GetString() | _ -> ""
         try
-            return Results.Ok {| job = PhoneVideo.start (text "layer") (text "phone") (text "name") |}
+            return Results.Ok {| job = PhoneVideo.start (text "layer") (text "phone") (text "name") (text "audio") |}
         with e ->
             return Results.Ok {| error = e.Message |}
     }
@@ -754,7 +754,7 @@ let private videoSegments (ctx: HttpContext) : Task<IResult> =
 let private videoJob (ctx: HttpContext) : IResult =
     match PhoneVideo.job (string ctx.Request.RouteValues["id"]) with
     | Some j ->
-        Results.Ok {| state = j.State; progress = j.Progress; offset = j.OffsetS; file = Path.GetFileName j.File; error = j.Error; clipped = j.Clipped |}
+        Results.Ok {| state = j.State; progress = j.Progress; offset = j.OffsetS; file = Path.GetFileName j.File; error = j.Error; clipped = j.Clipped; audio = j.Audio |}
     | None -> Results.NotFound()
 
 let private videoReveal (ctx: HttpContext) : IResult =

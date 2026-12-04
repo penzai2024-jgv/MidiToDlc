@@ -4,7 +4,8 @@ window.Recorder = (() => {
   const SYSTEM_AUDIO = "system";
   const PHONE = "phone";       // la cámara es el celular: aquí solo se graba la capa del juego
   const LAYER_TYPES = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus"];   // con transparencia
-  const LAYER_AUDIO_BITS = 128000;   // el sonido de la capa solo sirve para alinear
+  const LAYER_AUDIO_BITS = 128000;   // solo la canción: sirve para alinear
+  const SOUND_KEY = "midiToDlc.phoneSound";   // de dónde sale el sonido del video con el celular
   const POLL_MS = 1000;
   const MP4_TYPES = ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc1.4D0028,mp4a.40.2", "video/mp4"];
   const MP4_FALLBACK = "video/mp4;codecs=avc1.4D0028,mp4a.40.2";
@@ -19,6 +20,7 @@ window.Recorder = (() => {
   const CLEAN_AUDIO = { channelCount: { ideal: 2 }, echoCancellation: false, noiseSuppression: false, autoGainControl: false };
   const CLIP = 0.98;
   const CLIP_HOLD_MS = 2000;
+  const LED_HOLD_MS = 3000;     // la luz CLIP se apaga sola: si sigue prendida, sigue saturando
   const MAX_DELAY_S = 1;
   const STRIP_SHADE = 0.55;
   const SAFETY_START = 0.85;   // desde aquí el seguro redondea los picos en vez de cortarlos
@@ -41,6 +43,7 @@ window.Recorder = (() => {
   let phone = null;            // { song, out }: la canción que se graba con la capa para alinearla
   let layerId = "";            // la última capa grabada, ya guardada en el programa
   let layerDrawn = false;      // si en la capa salió algo (juego, tablatura o letra)
+  let layerLive = false;       // si la capa trae tu instrumento tocado en vivo, además de la canción
   let usb = null;              // el celular por USB, con la cámara lista: { model }
   let usbStopping = null;      // la respuesta del celular al detener: trae con qué consultar su video
   let lastFrameAt = 0;         // cuándo se le pasó el último cuadro al video
@@ -107,8 +110,11 @@ window.Recorder = (() => {
     const bus = ctx.createGain();
     // La cámara entrega cada cuadro con retraso; el audio se retrasa lo mismo para que el golpe y el sonido coincidan
     const sync = ctx.createDelay(MAX_DELAY_S);
-    const raw = ctx.createAnalyser(), level = ctx.createAnalyser(), songLevel = ctx.createAnalyser(), mixLevel = ctx.createAnalyser();
-    input.connect(raw); input.connect(inputGain);
+    // Lo que llega de la interfaz, por canal: la línea 2 viene sola por un lado y mezclada se vería a la mitad
+    const split = ctx.createChannelSplitter(2);
+    const raw = [ctx.createAnalyser(), ctx.createAnalyser()];
+    const level = ctx.createAnalyser(), songLevel = ctx.createAnalyser(), mixLevel = ctx.createAnalyser();
+    input.connect(split); raw.forEach((a, i) => split.connect(a, i)); input.connect(inputGain);
     inputGain.connect(level); inputGain.connect(bus);
     const song = $("lnRecAudio").value === SYSTEM_AUDIO ? null : preview.songOutput();
     if (song) {
@@ -120,8 +126,8 @@ window.Recorder = (() => {
     mix = {
       song, songGain, inputGain, trim, sync, raw, level, out,
       meters: { Input: level, Song: songLevel, Mix: mixLevel },
-      nodes: [input, inputGain, songGain, delay, bus, sync, trim, safety, raw, level, songLevel, mixLevel],
-      samples: new Float32Array(raw.fftSize),
+      nodes: [input, inputGain, songGain, delay, bus, sync, trim, safety, split, ...raw, level, songLevel, mixLevel],
+      samples: new Float32Array(level.fftSize),
     };
     $("lnRecChanSong").classList.toggle("off", !song);
     CHANNELS.forEach(resetClip);
@@ -201,13 +207,18 @@ window.Recorder = (() => {
   const meterSpot = (db) => Math.max(0, Math.min(1, (db - METER_FLOOR_DB) / -METER_FLOOR_DB));
   const peaks = {};
 
-  /* Como en una consola: la luz de CLIP se queda prendida hasta que la borres */
+  const rawPeak = () => Math.max(...mix.raw.map(peak));
+  const ledAt = {};
+
   function resetClip(name) {
     peaks[name] = { db: -Infinity, at: 0 };
+    ledAt[name] = 0;
     $(`lnRec${name}Led`).classList.remove("on");
   }
 
-  function showMeter(name, value) {
+  /* clipped: si de verdad se dañó el sonido. Dentro del programa no se corta nada al pasar de 0 dB:
+     solo cuenta lo que ya llega al máximo desde la interfaz y lo que sale en la mezcla final */
+  function showMeter(name, value, clipped) {
     const db = toDb(value), now = performance.now();
     const held = peaks[name] || (peaks[name] = { db: -Infinity, at: 0 });
     if (db >= held.db || now - held.at > PEAK_HOLD_MS) { held.db = db; held.at = now; }
@@ -215,22 +226,22 @@ window.Recorder = (() => {
     meter.style.setProperty("--level", String(meterSpot(db)));
     meter.style.setProperty("--peak", String(meterSpot(held.db)));
     $(`lnRec${name}Db`).textContent = held.db === -Infinity ? "−∞ dB" : `${held.db.toFixed(1)} dB`;
-    if (value >= CLIP) $(`lnRec${name}Led`).classList.add("on");
+    if (clipped) ledAt[name] = now;
+    $(`lnRec${name}Led`).classList.toggle("on", now - (ledAt[name] || 0) < LED_HOLD_MS);
   }
 
   /* Si satura antes del volumen, es la perilla de la interfaz; si después, el volumen de aquí */
   function showLevel() {
-    const before = peak(mix.raw);
+    const before = rawPeak();
     const levels = Object.fromEntries(CHANNELS.map(name => [name, peak(mix.meters[name])]));
     if (before >= CLIP) { clipAt = performance.now(); clipText = "La entrada ya llega al máximo antes de la app: baja la perilla de ganancia de la interfaz o el nivel de esa entrada en Windows (Configuración › Sonido › Entrada › Volumen)."; }
-    else if (levels.Input >= CLIP) { clipAt = performance.now(); clipText = "Satura: baja el volumen de tu instrumento."; }
-    else if (levels.Song >= CLIP) { clipAt = performance.now(); clipText = "Satura la canción: baja su volumen."; }
     else if (levels.Mix >= CLIP) { clipAt = performance.now(); clipText = "La mezcla se pasa de 0 dB: baja Mezcla final."; }
-    CHANNELS.forEach(name => showMeter(name, levels[name]));
+    const clipped = { Input: before >= CLIP, Song: false, Mix: levels.Mix >= CLIP };
+    CHANNELS.forEach(name => showMeter(name, levels[name], clipped[name]));
     const clipping = performance.now() - clipAt < CLIP_HOLD_MS;
     $("lnRecClip").textContent = clipping ? clipText : "";
     peak(mix.level);   // la onda es la de tu instrumento: mix.samples quedó con la mezcla
-    drawWave(mix.samples, levels.Input >= CLIP || before >= CLIP);
+    drawWave(mix.samples, before >= CLIP);
   }
 
   /* La cámara llena el cuadro; el juego cabe entero encima, y la tablatura va abajo a todo lo ancho */
@@ -355,8 +366,10 @@ window.Recorder = (() => {
     $("lnRecTest").disabled = testing;
     if (!on) $("lnRecTestBox").hidden = true;
     $("lnCamBox").hidden = !on || Boolean(phone);
-    $("lnRecMeters").hidden = !on || Boolean(phone);
-    $("lnRecWave").hidden = !on || Boolean(phone);
+    $("lnRecMeters").hidden = !on || !mix;
+    $("lnRecWave").hidden = !on || !mix;
+    $("lnRecSoundRow").hidden = !phoneMode();
+    $("lnRecSound").disabled = recording;
     $("lnRecSyncRow").hidden = phoneMode();
     $("lnRecImportLabel").hidden = !phoneMode() || !layerId || recording;
     $("lnPhoneReuse").hidden = !phoneMode() || recording;
@@ -366,7 +379,7 @@ window.Recorder = (() => {
     $("lnPhoneLink").disabled = recording;
     $("lnRecTime").hidden = !recording;
     ["lnRecCamera", "lnRecFormat", "lnRecOverlay", "lnRecLyrics"].forEach(id => { $(id).disabled = recording; });
-    $("lnRecAudio").disabled = recording || phoneMode();   // con el celular, el sonido lo graba él
+    $("lnRecAudio").disabled = recording;
   }
 
   function releaseStreams() {
@@ -410,7 +423,7 @@ window.Recorder = (() => {
   }
 
   /* Con el celular: aquí se graba solo el juego, sin fondo, y la canción para saber después dónde va */
-  function turnOnPhone(link = true) {
+  async function turnOnPhone(link = true) {
     if (!layerType()) { say("Este navegador no graba con transparencia. Actualiza Chrome e intenta de nuevo."); return; }
     const preview = window.Preview.learn;
     const ctx = preview.audioContext();
@@ -422,9 +435,24 @@ window.Recorder = (() => {
     window.Learn.setTransparent(true);
     applyFormat();
     frame();
-    say("Conecta la salida de tu interfaz al micrófono del celular. Luego conéctalo por USB para manejar su cámara desde aquí, o graba con su app de cámara e importa el video al final.");
+    say("El celular graba la imagen y su sonido sirve para alinear el video; conéctalo por USB para manejar su cámara desde aquí, o graba con su app de cámara e importa el video al final.");
+    if (link) await openPhoneInput();
     if (link) autoLink().catch(() => {});
   }
+
+  /* Con el celular también se graba aquí tu instrumento con la canción: es el sonido que puede llevar el video */
+  async function openPhoneInput() {
+    try {
+      audio = await openAudio();
+      if (!phone) { audio.getTracks().forEach(t => t.stop()); audio = null; return; }
+      startMix();
+    } catch (e) {
+      audio = null;
+      say(`No pude abrir la entrada de audio (${deviceError(e)}). El video llevará el sonido del celular.`);
+    }
+  }
+
+  const pcSound = () => $("lnRecSound").value === "pc";
 
   /* ---------- El celular por USB: adb, el mismo que usa scrcpy ---------- */
   const usbCall = async (path) => (await fetch(`/api/phone/usb${path}`, { method: "POST" })).json();
@@ -470,7 +498,7 @@ window.Recorder = (() => {
   }
 
   async function turnOn() {
-    if (phoneMode()) { turnOnPhone(); render(); return; }
+    if (phoneMode()) { await turnOnPhone(); render(); return; }
     if (!mp4Type()) { say("Este navegador no graba en MP4. Actualiza Chrome e intenta de nuevo."); return; }
     say("");
     try {
@@ -595,7 +623,7 @@ window.Recorder = (() => {
 
   /* Graba la tab de la canción entera, desde el principio; al terminar (o al pulsar Detener) se mezcla con el video */
   async function layOver(videoId) {
-    if (!phone) turnOnPhone(false);
+    if (!phone) await turnOnPhone(false);
     if (!phone) return;
     const learn = window.Preview.learn;
     if (learn.rate && learn.rate() !== 1) say("Ojo: la velocidad no está al 100 %; el sonido no va a coincidir con tu video.");
@@ -608,7 +636,7 @@ window.Recorder = (() => {
     const parts = found.ok ? found.segments : [];
     reuseVideo = videoId;
     remoteTake = false;
-    startLayer();
+    startLayer(false);
     if (parts.length > 1) { followParts(parts); render(); return; }
     window.Learn.playFromStart();
     say("Grabando la tab desde el inicio de la canción. Si tu video era de una parte, pulsa Detener cuando pase esa parte.");
@@ -686,7 +714,7 @@ window.Recorder = (() => {
       const name = fileName().replace(/\.mp4$/, "") + " (celular)";
       const started = await (await fetch("/api/video/merge", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ layer: layerId, phone: phoneId, name }),
+        body: JSON.stringify({ layer: layerId, phone: phoneId, name, audio: layerLive && pcSound() ? "pc" : "phone" }),
       })).json();
       if (started.error) throw new Error(started.error);
       for (;;) {
@@ -694,10 +722,11 @@ window.Recorder = (() => {
         const job = await (await fetch(`/api/video/merge/${started.job}`)).json();
         if (job.state === "error") throw new Error(job.error);
         if (job.state === "done") {
-          const clipped = job.clipped >= 0.001
+          const clipped = job.audio === "phone" && job.clipped >= 0.001
             ? ` Ojo: el sonido llegó saturado al celular (${(job.clipped * 100).toFixed(1)} % del tiempo al máximo). Baja el volumen de la salida que va al celular o usa un cable atenuador.`
             : "";
-          say(`Video listo en Descargas: ${job.file} (el celular empezó a grabar ${Math.abs(job.offset).toFixed(2)} s ${job.offset >= 0 ? "antes" : "después"} que el juego).${clipped}`);
+          const sound = job.audio === "pc" ? " Sonido: el del PC (canción + tu instrumento)." : " Sonido: el del celular.";
+          say(`Video listo en Descargas: ${job.file}.${sound} (El celular empezó a grabar ${Math.abs(job.offset).toFixed(2)} s ${job.offset >= 0 ? "antes" : "después"} que el juego).${clipped}`);
           fetch(`/api/video/merge/${started.job}/reveal`, { method: "POST" }).catch(() => {});
           break;
         }
@@ -729,12 +758,12 @@ window.Recorder = (() => {
   const DARK = 0.06;               // brillo promedio (0 a 1) de una imagen casi negra
   let testing = false;
 
-  function audioVerdict(peakDb, clipped) {
+  function audioVerdict(peakDb, clipped, fromPhone = Boolean(phone)) {
     const level = `pico ${Number.isFinite(peakDb) ? peakDb.toFixed(0) : "−∞"} dB`;
-    if (!(peakDb > SILENT_DB)) return ["bad", phone
+    if (!(peakDb > SILENT_DB)) return ["bad", fromPhone
       ? `No llega sonido (${level}). Revisa que el cable de la interfaz vaya a la entrada de MICRÓFONO del adaptador del celular, no a la de audífonos, y que la salida de la interfaz tenga volumen.`
       : `No llega sonido (${level}). Revisa la entrada elegida en «Audio» y la perilla de ganancia de la interfaz.`];
-    if (clipped) return ["warn", `El sonido llega saturado (${level}). Baja la salida de la interfaz${phone ? " o usa un cable atenuador" : ""}.`];
+    if (clipped) return ["warn", `El sonido llega saturado (${level}). ${fromPhone ? "Baja la salida de la interfaz o usa un cable atenuador" : "Baja la perilla de ganancia de la interfaz"}.`];
     if (peakDb < QUIET_DB) return ["warn", `Llega sonido, pero muy bajo (${level}). Sube la salida de la interfaz.`];
     return ["ok", `Sonido OK (${level}).`];
   }
@@ -775,11 +804,23 @@ window.Recorder = (() => {
   async function testPhone() {
     if (!usb) { say("Buscando el celular por USB…"); await autoLink().catch(() => {}); }
     if (!usb) { say("Conecta el celular por USB para probarlo."); return; }
-    say("Probando: toca o habla unos segundos mientras el celular graba…");
+    say("Probando: toca unos segundos mientras el celular graba…");
+    let top = 0, measuring = true;
+    const measure = (async () => { while (measuring && mix) { top = Math.max(top, rawPeak()); await pause(50); } })();
     const reply = await usbCall("/test").catch(() => ({ ok: false, error: "El programa no respondió." }));
+    measuring = false;
+    await measure;
     if (!reply.ok) { await showTest("", [["bad", reply.error]], false); return; }
     const r = reply.value;
-    const items = [r.hasAudio ? audioVerdict(r.peakDb, r.clipped >= 0.001) : ["bad", "El video del celular no trae sonido."]];
+    const fromPhone = r.hasAudio ? audioVerdict(r.peakDb, r.clipped >= 0.001) : ["bad", "El video del celular no trae sonido."];
+    const items = [];
+    if (mix) {
+      const [kind, text] = audioVerdict(toDb(top), top >= CLIP, false);
+      items.push([kind, `Entrada del PC: ${text}`]);
+    }
+    // Si el video lleva el sonido del PC, al celular solo le hace falta oír algo para alinear
+    const phoneMatters = !mix || !pcSound();
+    items.push([phoneMatters || fromPhone[0] === "bad" ? fromPhone[0] : "ok", `Celular: ${fromPhone[1]}${phoneMatters ? "" : " Su sonido solo se usa para alinear el video."}`]);
     await showTest(r.frame, items);
   }
 
@@ -789,7 +830,7 @@ window.Recorder = (() => {
     let top = 0;
     const until = performance.now() + TEST_MS;
     while (performance.now() < until && mix) {
-      top = Math.max(top, peak(mix.raw));
+      top = Math.max(top, rawPeak());
       await pause(50);
     }
     if (!mix) return;
@@ -855,14 +896,17 @@ window.Recorder = (() => {
     if (withCountIn()) window.Learn.countIn();
   }
 
-  function startLayer() {
+  /* live: tu toma de ahora, con tu instrumento; si no, la tab encima de un video ya grabado (solo la canción) */
+  function startLayer(live = true) {
     const type = layerType();
     layerDrawn = false;
+    layerLive = live && Boolean(mix);
     const video = composite.captureStream(0).getVideoTracks();
     videoTrack = video[0];
-    const stream = new MediaStream([...video, ...phone.out.stream.getAudioTracks()]);
+    const sound = layerLive ? mix.out : phone.out;
+    const stream = new MediaStream([...video, ...sound.stream.getAudioTracks()]);
     const chunks = [];
-    recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: VIDEO_BITS, audioBitsPerSecond: LAYER_AUDIO_BITS });
+    recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: VIDEO_BITS, audioBitsPerSecond: layerLive ? AUDIO_BITS : LAYER_AUDIO_BITS });
     recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     recorder.onstop = () => {
       video.forEach(t => t.stop());
@@ -929,6 +973,8 @@ window.Recorder = (() => {
       if (document.hidden && isRecording() && composite) say("Grabando con la ventana oculta: el video se congela. Vuelve a esta pestaña.");
     });
     $("lnRecAudio").addEventListener("change", restart);
+    try { const sound = localStorage.getItem(SOUND_KEY); if (sound) $("lnRecSound").value = sound; } catch {}
+    $("lnRecSound").addEventListener("change", () => { try { localStorage.setItem(SOUND_KEY, $("lnRecSound").value); } catch {} });
     ["lnRecOverlay", "lnRecLyrics"].forEach(id => $(id).addEventListener("change", () => {
       if (isOn()) applyFormat(); else syncOverlayUi();
     }));
