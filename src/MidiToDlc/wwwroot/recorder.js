@@ -16,7 +16,7 @@ window.Recorder = (() => {
   const HORIZONTAL = { w: 1920, h: 1080 };
   const VERTICAL = { w: 1080, h: 1920 };
   const CHUNK_MS = 1000;
-  const CLEAN_AUDIO = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  const CLEAN_AUDIO = { channelCount: { ideal: 2 }, echoCancellation: false, noiseSuppression: false, autoGainControl: false };
   const CLIP = 0.98;
   const CLIP_HOLD_MS = 2000;
   const MAX_DELAY_S = 1;

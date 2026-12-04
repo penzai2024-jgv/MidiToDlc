@@ -783,7 +783,7 @@ window.Learn = (() => {
     await ctx.resume();
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("Este navegador no da acceso al micrófono.");
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      audio: { deviceId: deviceId ? { exact: deviceId } : undefined, channelCount: { ideal: 2 }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
     await ctx.audioWorklet.addModule("mic-tap.js");
     const source = ctx.createMediaStreamSource(stream);
