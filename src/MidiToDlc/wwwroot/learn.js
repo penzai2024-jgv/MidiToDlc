@@ -1004,6 +1004,7 @@ window.Learn = (() => {
   function endPass() {
     const score = judge ? scoreOf(judge.stats) : null;
     if (mission) { missionPass(score); return; }
+    if (score != null && !judge.stats.misses && !judge.stats.retries) { leaveLoop(); return; }
     if (score != null) {
       loop.last = score;
       const speed = Math.round(api().rate() * 100);
@@ -1018,6 +1019,14 @@ window.Learn = (() => {
     loop.pass++;
     goToLoopStart();
     updateLoopUi();
+  }
+
+  /* Tramo perfecto: la canción sigue sonando desde donde va */
+  function leaveLoop() {
+    const pos = api().position();
+    clearLoop();
+    showFeedback("100%: ¡sigue la canción!", "good", PASS_MESSAGE_MS);
+    if (gems.some(g => g.t >= pos)) judge.reset(pos);   // sin más notas, el resultado es el del tramo
   }
 
   function updateLoopUi() {
