@@ -65,7 +65,7 @@ window.Recorder = (() => {
     const devices = await navigator.mediaDevices.enumerateDevices();
     const fill = (box, kind, fallback, extra = []) => {
       const selected = box.value;
-      const found = devices.filter(d => d.kind === kind).map((d, i) => new Option(d.label || `${fallback} ${i + 1}`, d.deviceId));
+      const found = devices.filter(d => d.kind === kind).map((d, i) => new Option(window.AudioInput.cleanLabel(d.label) || `${fallback} ${i + 1}`, d.deviceId));
       box.replaceChildren(...found, ...extra);
       if ([...box.options].some(o => o.value === selected)) box.value = selected;
     };
@@ -516,6 +516,7 @@ window.Recorder = (() => {
       await $("lnCam").play();
       applyFormat();
       startMix();
+      if ($("lnRecAudio").value !== SYSTEM_AUDIO && window.AudioInput.isMono(audio)) say(window.AudioInput.monoNotice(audio));
       await fillDevices();
       loadSync();
       frame();

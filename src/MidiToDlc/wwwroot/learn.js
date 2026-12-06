@@ -811,7 +811,7 @@ window.Learn = (() => {
     const devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
     ["lnMicStart", "lnMic"].forEach(id => {
       const box = $(id);
-      box.replaceChildren(...devices.map(d => new Option(d.label || "Micrófono", d.deviceId)));
+      box.replaceChildren(...devices.map(d => new Option(window.AudioInput.cleanLabel(d.label) || "Micrófono", d.deviceId)));
       if (devices.some(d => d.deviceId === selected)) box.value = selected;
     });
   }
@@ -819,7 +819,7 @@ window.Learn = (() => {
   async function changeMic(deviceId) {
     try {
       await startMic(deviceId);
-      setStartMessage("");
+      setStartMessage(window.AudioInput.monoNotice(mic.stream));
     } catch (e) {
       setStartMessage(micError(e));
     }
@@ -1480,7 +1480,9 @@ window.Learn = (() => {
     if (heard == null) {
       bar.dataset.state = "idle";
       $("lnTunerNote").textContent = "—";
-      $("lnTunerText").textContent = mic ? "Toca una cuerda al aire" : "Micrófono apagado";
+      $("lnTunerText").textContent = !mic ? "Micrófono apagado"
+        : window.AudioInput.isMono(mic.stream) ? "Toca una cuerda al aire. ¿No reacciona? Tu entrada llega en mono: si usas la entrada 2 de la tarjeta, ponla en 2 canales en Windows (mmsys.cpl)."
+        : "Toca una cuerda al aire";
       chips.forEach(c => c.classList.remove("current"));
       tuner.string = -1;
       return;
@@ -1521,6 +1523,7 @@ window.Learn = (() => {
     if (withMic) {
       try {
         await startMic($("lnMicStart").value);
+        setStartMessage(window.AudioInput.monoNotice(mic.stream));
       } catch (e) {
         setStartMessage(micError(e));
         return;
