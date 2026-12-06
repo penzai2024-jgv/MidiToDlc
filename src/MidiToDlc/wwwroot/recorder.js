@@ -820,7 +820,8 @@ window.Recorder = (() => {
     }
     // Si el video lleva el sonido del PC, al celular solo le hace falta oír algo para alinear
     const phoneMatters = !mix || !pcSound();
-    items.push([phoneMatters || fromPhone[0] === "bad" ? fromPhone[0] : "ok", `Celular: ${fromPhone[1]}${phoneMatters ? "" : " Su sonido solo se usa para alinear el video."}`]);
+    if (phoneMatters || fromPhone[0] === "bad") items.push([fromPhone[0], `Celular: ${fromPhone[1]}`]);
+    else items.push(["ok", `Celular: oye el sonido, y con eso basta para alinear. Si ahí suena saturado no importa: el video lleva el sonido del PC, así que no bajes la interfaz por el celular.`]);
     await showTest(r.frame, items);
   }
 
