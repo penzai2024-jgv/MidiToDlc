@@ -19,7 +19,9 @@ type Song =
       ArtName: string option
       Settings: string
       UpdatedAt: string
-      CreatedAt: string }
+      CreatedAt: string
+      /// Lo que la persona anotó de la canción, para leerlo después.
+      Note: string }
 
 /// Las bases viejas no tenían fecha de creación: se toma la de la carpeta de cada canción.
 let private addCreatedAt (connection: SqliteConnection) =
@@ -43,6 +45,15 @@ let private addCreatedAt (connection: SqliteConnection) =
             set.Parameters.AddWithValue("$id", id) |> ignore
             set.ExecuteNonQuery() |> ignore
 
+/// Las bases viejas no tenían nota.
+let private addNote (connection: SqliteConnection) =
+    use info = connection.CreateCommand()
+    info.CommandText <- "SELECT COUNT(*) FROM pragma_table_info('songs') WHERE name = 'note'"
+    if Convert.ToInt64(info.ExecuteScalar()) = 0L then
+        use alter = connection.CreateCommand()
+        alter.CommandText <- "ALTER TABLE songs ADD COLUMN note TEXT"
+        alter.ExecuteNonQuery() |> ignore
+
 let private connect () =
     Directory.CreateDirectory(root) |> ignore
     let connection = new SqliteConnection($"""Data Source={Path.Combine(root, "biblioteca.db")}""")
@@ -61,6 +72,7 @@ let private connect () =
              updated_at TEXT NOT NULL)"""
     command.ExecuteNonQuery() |> ignore
     addCreatedAt connection
+    addNote connection
     connection
 
 let private run (connection: SqliteConnection) (sql: string) (args: (string * obj) list) =
@@ -70,7 +82,7 @@ let private run (connection: SqliteConnection) (sql: string) (args: (string * ob
         command.Parameters.AddWithValue(name, (if isNull value then box DBNull.Value else value)) |> ignore
     command
 
-let private columns = "id, title, artist, midi_names, audio_name, art_name, settings, updated_at, created_at"
+let private columns = "id, title, artist, midi_names, audio_name, art_name, settings, updated_at, created_at, note"
 
 let private readSong (r: SqliteDataReader) =
     let optional (i: int) = if r.IsDBNull i then None else Some(r.GetString i)
@@ -82,7 +94,8 @@ let private readSong (r: SqliteDataReader) =
       ArtName = optional 5
       Settings = r.GetString 6
       UpdatedAt = r.GetString 7
-      CreatedAt = if r.IsDBNull 8 then r.GetString 7 else r.GetString 8 }
+      CreatedAt = if r.IsDBNull 8 then r.GetString 7 else r.GetString 8
+      Note = if r.IsDBNull 9 then "" else r.GetString 9 }
 
 let private query (connection: SqliteConnection) (where: string) (args: (string * obj) list) =
     use command = run connection $"SELECT {columns} FROM songs {where}" args
@@ -133,6 +146,15 @@ let saveSettings (id: string) (title: string) (artist: string) (settings: string
         run connection
             "UPDATE songs SET title = $t, artist = $a, settings = $s, updated_at = $at WHERE id = $id"
             [ "$t", box title; "$a", box artist; "$s", box settings; "$at", box (now ()); "$id", box id ]
+    update.ExecuteNonQuery() > 0
+
+/// Cambia el nombre, el artista y la nota sin tocar los ajustes ni los archivos de la canción.
+let saveDetails (id: string) (title: string) (artist: string) (note: string) =
+    use connection = connect ()
+    use update =
+        run connection
+            "UPDATE songs SET title = $t, artist = $a, note = $n WHERE id = $id"
+            [ "$t", box title; "$a", box artist; "$n", box note; "$id", box id ]
     update.ExecuteNonQuery() > 0
 
 let midiPath (song: Song) (index: int) =

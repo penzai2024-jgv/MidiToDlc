@@ -415,6 +415,7 @@ let private songJson (song: Library.Song) =
        settings = song.Settings
        updatedAt = song.UpdatedAt
        createdAt = song.CreatedAt
+       note = song.Note
        hasLyrics = (try Lyrics.hasLyrics song with _ -> false)
        difficulty = difficulty song
        stems = Library.stemPaths song |> Array.map Library.stemName |}
@@ -455,6 +456,36 @@ let private saveSongSettings (ctx: HttpContext) : Task<IResult> =
                 (text "artist")
                 (doc.RootElement.GetProperty("settings").GetRawText())
         return if saved then Results.Ok {| ok = true |} else Results.NotFound()
+    }
+
+let private maxNameLength = 200
+let private maxNoteLength = 4000
+
+/// Nombre, artista y nota de la canción, desde la biblioteca.
+let private saveSongDetails (ctx: HttpContext) : Task<IResult> =
+    task {
+        use reader = new StreamReader(ctx.Request.Body)
+        let! body = reader.ReadToEndAsync()
+        let parsed =
+            try
+                use doc = Text.Json.JsonDocument.Parse(body)
+                let text (name: string) =
+                    match doc.RootElement.TryGetProperty(name) with
+                    | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString().Trim()
+                    | _ -> ""
+                Some(text "title", text "artist", text "note")
+            with _ -> None
+        match parsed, routeSong ctx with
+        | None, _ -> return Results.BadRequest {| error = "Los datos no se entendieron." |}
+        | _, None -> return Results.NotFound()
+        | Some(title, artist, note), Some song ->
+            if title.Length > maxNameLength || artist.Length > maxNameLength then
+                return Results.BadRequest {| error = $"El título y el artista pueden tener hasta %d{maxNameLength} letras." |}
+            elif note.Length > maxNoteLength then
+                return Results.BadRequest {| error = $"La nota puede tener hasta %d{maxNoteLength} letras." |}
+            else
+                Library.saveDetails song.Id title artist note |> ignore
+                return Results.Ok {| song = songJson (Library.tryFind song.Id).Value |}
     }
 
 let private validAsset (kind: string) = kind = "audio" || kind = "art"
@@ -1026,6 +1057,7 @@ let run (port: int) (openBrowser: bool) =
     app.MapGet("/api/songs", Func<HttpContext, IResult>(songs)) |> ignore
     app.MapPost("/api/songs", Func<HttpContext, Task<IResult>>(registerSong)) |> ignore
     app.MapPost("/api/songs/{id}/settings", Func<HttpContext, Task<IResult>>(saveSongSettings)) |> ignore
+    app.MapPost("/api/songs/{id}/details", Func<HttpContext, Task<IResult>>(saveSongDetails)) |> ignore
     app.MapPost("/api/songs/{id}/files/{kind}", Func<HttpContext, Task<IResult>>(saveSongAsset)) |> ignore
     app.MapGet("/api/songs/{id}/files/{kind}", Func<HttpContext, IResult>(songAsset)) |> ignore
     app.MapGet("/api/songs/{id}/midi/{index}", Func<HttpContext, IResult>(songMidi)) |> ignore

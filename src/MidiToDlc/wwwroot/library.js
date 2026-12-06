@@ -31,6 +31,7 @@ window.Library = (() => {
   let saveTimer = null;
   let notice = null;                           // aviso para cuando la canción termine de abrirse
   let psarcTimer = null;
+  let editing = null;                          // { id, title, artist, note } mientras se edita una canción en la lista
 
   const songName = (song) => song.title || song.midiNames[0].replace(/\.(mid|midi)$/i, "");
 
@@ -100,7 +101,7 @@ window.Library = (() => {
 
   function sortedSongs() {
     const words = $("libFilter").value.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = songs.filter(s => words.every(w => `${songName(s)} ${s.artist} ${parse(s.settings).album || ""}`.toLowerCase().includes(w)));
+    const found = songs.filter(s => words.every(w => `${songName(s)} ${s.artist} ${parse(s.settings).album || ""} ${s.note || ""}`.toLowerCase().includes(w)));
     const sort = SORTS[$("libSort").value] || SORTS.recent;
     return found.map((s, i) => [s, i]).sort(([a, i], [b, j]) => sort(a, b) || i - j).map(([s]) => s);
   }
@@ -192,6 +193,92 @@ window.Library = (() => {
     return info;
   }
 
+  function noteLine(song) {
+    const note = document.createElement("div");
+    note.className = "lib-note";
+    note.textContent = song.note;
+    return note;
+  }
+
+  function editButton(song) {
+    const edit = document.createElement("button");
+    edit.type = "button"; edit.className = "btn mini"; edit.textContent = "Editar";
+    edit.title = "Cambiar el nombre o el artista, o dejar una nota; la canción no se rehace";
+    edit.setAttribute("aria-label", `Editar nombre y nota de ${songName(song)}`);
+    edit.setAttribute("aria-expanded", String(editing?.id === song.id));
+    edit.addEventListener("click", () => {
+      editing = editing?.id === song.id ? null : { id: song.id, title: song.title || songName(song), artist: song.artist || "", note: song.note || "" };
+      render();
+      if (editing) $("libEditTitle")?.focus();
+    });
+    return edit;
+  }
+
+  function editField(id, label, value, key, multiline) {
+    const wrap = document.createElement("div");
+    const lbl = document.createElement("label");
+    lbl.className = "f"; lbl.htmlFor = id; lbl.textContent = label;
+    const input = document.createElement(multiline ? "textarea" : "input");
+    if (!multiline) input.type = "text";
+    else { input.rows = 3; input.placeholder = "Por ejemplo: el puente va más lento, ojo con el compás 34…"; }
+    input.id = id; input.value = value; input.maxLength = multiline ? 4000 : 200; input.autocomplete = "off";
+    input.addEventListener("input", () => { editing[key] = input.value; });
+    wrap.append(lbl, input);
+    return wrap;
+  }
+
+  function editPanel(song) {
+    const panel = document.createElement("div");
+    panel.className = "lib-edit";
+    const keep = document.createElement("button");
+    keep.type = "button"; keep.className = "btn mini go-mini"; keep.textContent = "Guardar";
+    keep.addEventListener("click", () => saveDetails(song, keep));
+    const cancel = document.createElement("button");
+    cancel.type = "button"; cancel.className = "btn mini"; cancel.textContent = "Cancelar";
+    cancel.addEventListener("click", () => { editing = null; render(); });
+    const buttons = document.createElement("div");
+    buttons.className = "lib-edit-btns";
+    buttons.append(keep, cancel);
+    panel.append(
+      editField("libEditTitle", "Título", editing.title, "title"),
+      editField("libEditArtist", "Artista", editing.artist, "artist"),
+      editField("libEditNote", "Nota", editing.note, "note", true),
+      buttons);
+    panel.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { editing = null; render(); }
+      else if (e.key === "Enter" && (e.target.tagName === "INPUT" || (e.target.tagName === "TEXTAREA" && e.ctrlKey))) { e.preventDefault(); saveDetails(song, keep); }
+    });
+    return panel;
+  }
+
+  /* Solo cambia el nombre, el artista y la nota: el MIDI, el audio y los ajustes quedan como estaban */
+  async function saveDetails(song, button) {
+    button.disabled = true;
+    try {
+      const res = await fetch(`/api/songs/${song.id}/details`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: editing.title, artist: editing.artist, note: editing.note }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { setStatus(data.error || "No se pudo guardar.", "warn"); button.disabled = false; return; }
+      editing = null;
+      const saved = data.song;
+      if (current?.id === saved.id) {
+        // El formulario de la canción abierta también cambia, para que su guardado automático no vuelva al nombre viejo
+        $("title").value = saved.title; $("artist").value = saved.artist;
+        remember({ ...saved, settings: current.settings });
+      } else {
+        const i = songs.findIndex(s => s.id === saved.id);
+        if (i >= 0) songs[i] = saved;
+        render();
+      }
+      setStatus(`Se guardó «${songName(saved)}».`);
+    } catch {
+      setStatus("No se pudo guardar. ¿Se cerró MidiToDlc?", "warn");
+      button.disabled = false;
+    }
+  }
+
   function render() {
     $("library").hidden = false;
     const box = $("libList");
@@ -218,6 +305,7 @@ window.Library = (() => {
         badges.append(badge(`Dificultad ${"●".repeat(level)}${"○".repeat(5 - level)}`, "level"));
       }
       info.append(name, sub, badges, scoreLine(song));
+      if (song.note) info.append(noteLine(song));
       const open = document.createElement("button");
       open.type = "button"; open.className = "btn mini"; open.textContent = song.id === current?.id ? "Abierta" : "Abrir";
       open.disabled = song.id === current?.id;
@@ -225,8 +313,9 @@ window.Library = (() => {
       open.addEventListener("click", () => openSong(song));
       const actions = document.createElement("div");
       actions.className = "lib-actions";
-      actions.append(open, driveButton(song), infoButton(song), deleteButton(song));
+      actions.append(open, editButton(song), driveButton(song), infoButton(song), deleteButton(song));
       row.append(thumb(song.artName ? `/api/songs/${song.id}/files/art` : null), info, actions);
+      if (editing?.id === song.id) row.append(editPanel(song));
       return row;
     }));
   }

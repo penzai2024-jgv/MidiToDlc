@@ -243,6 +243,14 @@
   .lib-tools { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; margin-top: 10px; }
   .lib-tools[hidden] { display: none; }
   .lib-row.open { border-left: 3px solid var(--go); }
+  .lib-note { margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--line-strong); font-size: 13px; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .lib-edit { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .lib-edit > div:nth-child(3), .lib-edit-btns { grid-column: 1 / -1; }
+  .lib-edit textarea { width: 100%; min-height: 70px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--ground); color: var(--ink); font: 14px/1.4 var(--ui); resize: vertical; }
+  .lib-edit textarea:focus { border-color: var(--ink-2); }
+  .lib-edit-btns { display: flex; gap: 8px; }
+  .btn.mini.go-mini { background: var(--go); color: var(--go-ink); border-color: var(--go); }
+  @media (max-width: 640px) { .lib-edit { grid-template-columns: 1fr; } }
   .lookup { grid-column: 1 / -1; margin-top: 10px; }
   .geo-head { flex-wrap: wrap; gap: 10px 16px; }
   .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 3px; overflow: hidden; }
@@ -716,7 +724,7 @@
     <p class="intro">Cada canción que cargas queda guardada con su audio y tus ajustes: desfase, arreglos, pistas silenciadas, volúmenes y el punto donde ibas.</p>
     <p class="hint" id="libEmpty">Todavía no hay ninguna. Sube un MIDI y aparecerá aquí.</p>
     <div class="lib-tools" id="libTools" hidden>
-      <div><label class="f" for="libFilter">Buscar</label><input type="text" id="libFilter" placeholder="Título o artista" autocomplete="off"></div>
+      <div><label class="f" for="libFilter">Buscar</label><input type="text" id="libFilter" placeholder="Título, artista o nota" autocomplete="off"></div>
       <div><label class="f" for="libSort">Ordenar por</label>
         <select id="libSort">
           <option value="recent">Recientes</option><option value="created">Creación (nuevas primero)</option><option value="title">Título</option><option value="artist">Artista</option><option value="level">Dificultad</option><option value="score">Rendimiento</option>
