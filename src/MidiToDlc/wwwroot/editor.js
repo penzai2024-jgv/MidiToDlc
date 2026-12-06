@@ -118,29 +118,8 @@
     if (!song.stems.length) status("Esta canción no tiene pistas separadas: se oye la canción completa. Sepáralas desde «Pistas separadas» para oír solo el instrumento.", "warn");
   }
 
-  /* Con qué instrumento suenan las notas: el más parecido al de la canción ayuda a comparar de oído.
-     program/bank: sonido del banco MuseScore General; controls: controladores MIDI que le cambian el color
-     (74 brillo, 75 caída, 72 relajación; 64 es lo normal). La elección se recuerda por tipo de pista. */
-  const INSTRUMENTS = {
-    bass: [
-      { id: "bass-finger", label: "Bajo eléctrico", program: 33 },
-      { id: "bass-pick", label: "Bajo con púa", program: 34 },
-      { id: "bass-fretless", label: "Bajo sin trastes", program: 35 },
-      { id: "bass-acoustic", label: "Bajo acústico", program: 32 },
-      // El banco no trae ukelele bajo: es el bajo acústico más opaco y con menos sustain, como suenan las cuerdas de goma
-      { id: "bass-uke", label: "Ukelele bajo", program: 32, controls: { 74: 22, 75: 40, 72: 34 } },
-      { id: "upright-pizz", label: "Contrabajo (pizzicato)", program: 45, bank: 50 },
-      { id: "upright-bow", label: "Contrabajo con arco", program: 43 },
-      { id: "cello", label: "Cello", program: 42 },
-    ],
-    guitar: [
-      { id: "gtr-steel", label: "Guitarra acústica", program: 25 },
-      { id: "gtr-nylon", label: "Guitarra clásica (nylon)", program: 24 },
-      { id: "gtr-clean", label: "Guitarra eléctrica limpia", program: 27 },
-      { id: "gtr-overdrive", label: "Guitarra eléctrica con overdrive", program: 29 },
-      { id: "gtr-dist", label: "Guitarra eléctrica distorsionada", program: 30 },
-    ],
-  };
+  /* Con qué instrumento suenan las notas (el catálogo es de sampler.js). La elección se recuerda por tipo de pista. */
+  const INSTRUMENTS = window.Sampler.SOUNDS;
   let chosen = null;
   const instrumentKind = () => (part.looksLikeBass || /baj|bass/i.test(part.name) ? "bass" : "guitar");
 

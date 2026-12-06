@@ -27,7 +27,7 @@ let private findTool (name: string) =
     |> List.tryFind File.Exists
     |> Option.defaultWith (fun () -> failwith "Falta ffmpeg. Instálalo con: winget install Gyan.FFmpeg")
 
-let private startTool (name: string) (args: string seq) =
+let startTool (name: string) (args: string seq) =
     let info =
         ProcessStartInfo(findTool name, CreateNoWindow = true, UseShellExecute = false,
                          RedirectStandardOutput = true, RedirectStandardError = true)

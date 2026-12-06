@@ -243,6 +243,34 @@
   .lib-tools { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; margin-top: 10px; }
   .lib-tools[hidden] { display: none; }
   .lib-row.open { border-left: 3px solid var(--go); }
+  .studio > summary { display: flex; align-items: center; gap: 12px; cursor: pointer; list-style: none; }
+  .studio > summary::-webkit-details-marker { display: none; }
+  .studio > summary::before { content: "▸"; color: var(--ink-3); }
+  .studio[open] > summary::before { content: "▾"; }
+  .studio > summary h2 { margin: 0; }
+  .studio-tag { padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 10px; font-size: 11.5px; color: var(--ink-3); }
+  .studio-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 12px; }
+  .studio-from { display: flex; gap: 8px; align-items: center; }
+  .studio-mix { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--ground); }
+  .studio-mix .f { margin: 0 0 8px; }
+  .studio-mix-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 140px; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+  .studio-mix-row:first-child { border-top: 0; }
+  .studio-mix-row.main .check span { color: var(--go); font-weight: 600; }
+  .studio-mix-row input[type=range] { width: 100%; accent-color: var(--go); }
+  @media (max-width: 640px) { .studio-mix-row { grid-template-columns: 1fr; } }
+  .studio-stage { display: grid; justify-items: center; gap: 8px; margin-top: 12px; }
+  #vsCanvas { width: 100%; max-width: 640px; background: #050709; border: 1px solid var(--line); border-radius: 4px; }
+  #vsCanvas.vertical { max-width: 270px; }
+  .studio-scrub { display: flex; gap: 10px; align-items: center; width: 100%; max-width: 640px; }
+  .studio-scrub input { flex: 1; accent-color: var(--go); }
+  .studio-time { font-variant-numeric: tabular-nums; color: var(--ink-2); min-width: 56px; }
+  .studio-go { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 14px; }
+  .studio-go progress { width: 200px; accent-color: var(--go); }
+  .studio-go .hint { margin: 0; }
+  .studio .hint.warn { color: var(--warn); }
+  .studio .hint.good { color: #7cf29a; }
+  .studio-done { display: grid; gap: 8px; justify-items: start; margin-top: 12px; }
+  .studio-done video { width: 100%; max-width: 640px; max-height: 70vh; background: #000; border-radius: 4px; }
   .lib-note { margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--line-strong); font-size: 13px; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
   .lib-edit { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
   .lib-edit > div:nth-child(3), .lib-edit-btns { grid-column: 1 / -1; }
@@ -1113,6 +1141,47 @@
   <section class="block result" id="result" hidden aria-live="polite">
     <div id="resultBody"></div>
   </section>
+
+  <details class="block studio" id="studio" hidden>
+    <summary><h2>Estudio de videos</h2><span class="studio-tag">Solo en este PC</span></summary>
+    <p class="intro">La canción abierta tocada sola: el juego arriba y el mástil del instrumento abajo. Un Reel de 30 s para Instagram o la canción completa para YouTube, para quien quiera seguirla sin el juego.</p>
+    <div class="studio-grid">
+      <div><label class="f" for="vsInstrument">Instrumento</label><select id="vsInstrument"></select></div>
+      <div><label class="f" for="vsFormat">Formato</label>
+        <select id="vsFormat">
+          <option value="reel">Instagram · Reel de 30 s, vertical</option>
+          <option value="youtube">YouTube · canción completa, horizontal</option>
+        </select></div>
+      <div><label class="f" for="vsAudio">Audio</label>
+        <select id="vsAudio">
+          <option value="midi">Solo las notas del MIDI (sin la grabación)</option>
+          <option value="original">La canción original</option>
+          <option value="backing">Sin el instrumento (para tocar encima)</option>
+        </select></div>
+      <div id="vsFromBox"><label class="f" for="vsFrom">Desde (segundos)</label>
+        <div class="studio-from"><input type="number" id="vsFrom" min="0" step="0.5"><button type="button" id="vsSuggest" class="btn mini" title="El tramo de 30 s con más notas, desde el inicio de un compás">Sugerir</button></div></div>
+    </div>
+    <div class="studio-mix" id="vsMix" hidden>
+      <p class="f">Qué suena y con qué instrumento</p>
+      <div id="vsMixRows"></div>
+      <p class="hint">El instrumento del video siempre suena y queda encima; los demás lo acompañan con el volumen que les dejes.</p>
+    </div>
+    <p class="hint">«Solo las notas del MIDI» suena con los instrumentos de la app y no usa la grabación, así evita los reclamos por el audio. «Sin el instrumento» usa las pistas separadas. La grabación original puede traer reclamos de derechos en YouTube o Instagram.</p>
+    <div class="studio-stage">
+      <canvas id="vsCanvas" width="540" height="960" aria-label="Cómo se verá el video"></canvas>
+      <div class="studio-scrub"><button type="button" id="vsListen" class="btn mini" title="Oye 15 s desde donde está la barra, con el audio y los instrumentos elegidos, y mira cómo se mueve">▶ Escuchar</button><input type="range" id="vsScrub" min="0" max="1000" value="0" aria-label="Momento del video que se muestra"><span id="vsTime" class="studio-time">0:00.0</span></div>
+    </div>
+    <div class="studio-go">
+      <button type="button" id="vsMake" class="btn go learn-open">Generar video</button>
+      <button type="button" id="vsCancel" class="btn mini" hidden>Cancelar</button>
+      <progress id="vsProgress" max="1" value="0" hidden></progress>
+      <p id="vsMsg" class="hint" role="status" aria-live="polite"></p>
+    </div>
+    <div class="studio-done" id="vsDone" hidden>
+      <video id="vsVideo" controls preload="metadata"></video>
+      <button type="button" id="vsReveal" class="btn mini">Mostrar en la carpeta</button>
+    </div>
+  </details>
 </main>
 
 <div class="learn" id="learn" role="dialog" aria-modal="true" aria-labelledby="lnTitle" hidden>
@@ -1356,6 +1425,7 @@
 <script src="stems.js" defer></script>
 <script src="geometry.js" defer></script>
 <script src="library.js" defer></script>
+<script src="studio.js" defer></script>
 <script src="phone-link.js" defer></script>
 <script src="phone-package.js" defer></script>
 <script>

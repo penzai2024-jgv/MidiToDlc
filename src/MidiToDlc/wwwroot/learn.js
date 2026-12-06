@@ -383,7 +383,9 @@ window.Learn = (() => {
     return STRING_COLORS[string] || HIT_COLOR;
   }
 
-  const hitAge = (gem) => gem.hitAt == null ? null : (performance.now() - gem.hitAt) / 1000;
+  // Mientras el Estudio dibuja un video, el reloj es la canción y no la pantalla
+  let videoClockMs = null;
+  const hitAge = (gem) => gem.hitAt == null ? null : ((videoClockMs ?? performance.now()) - gem.hitAt) / 1000;
 
   /* Dónde cae una nota en el mástil; la cuerda al aire ocupa toda la caja de la mano */
   function notePlace(gem, note) {
@@ -1976,10 +1978,61 @@ window.Learn = (() => {
     document.addEventListener("visibilitychange", () => { if (open) keepAwake(true); });
   }
 
+  /* ---------- Estudio de videos: la canción tocada sola, cuadro por cuadro ---------- */
+  const VIDEO_GROUND = 0.86;
+  let videoSaved = null;
+
+  /* Prepara el instrumento con todas las notas; devuelve null si Aprende está abierto o no existe */
+  function videoBegin(tabKey) {
+    if (open || videoSaved) return null;
+    const wanted = api().tabs().find(t => t.key === tabKey);
+    if (!wanted) return null;
+    videoSaved = { tab, levelChoice, viewMode, transparent, judge, cam: { ...cam } };
+    tab = wanted; levelChoice = ALL_NOTES; viewMode = "game"; transparent = false; judge = null;
+    prepareTab();
+    flashes = [];
+    return { tab: wanted, end: lastEnd };
+  }
+
+  /* Un cuadro en un lienzo de tamaño fijo. first: salto (sin destellos y con la cámara ya en su sitio) */
+  function videoFrame(g, W, H, pos, dt, first) {
+    if (!videoSaved) return;
+    videoClockMs = pos * 1000;
+    // Lo que ya pasó quedó bien tocado: se enciende en amarillo y la cuerda destella al llegar
+    gems.forEach(gem => {
+      const on = gem.t <= pos;
+      if (on && !first && gem.state !== "hit") gem.notes.forEach(n => flashes.push({ string: n.string, power: 1 }));
+      gem.state = on ? "hit" : "pending";
+      gem.hitAt = on ? gem.t * 1000 : null;
+    });
+    if (first) flashes = [];
+    updateCamera(pos, first ? 60 : dt);
+    const view = { g, W, H, horizon: H * horizonAt, depth, ground: H * VIDEO_GROUND, span: H * 0.27, unit: W * 0.82 / cam.frets };
+    const count = tab.openStrings.length;
+    drawBackground(g, view);
+    drawAnchors(g, view, pos);
+    drawBeats(g, view, pos);
+    drawGems(g, view, pos, count);
+    drawNeck(g, view, pos, first ? 0 : dt, count);
+    drawHolds(g, view, pos, count);
+    drawProgress(g, view, pos);
+    videoClockMs = null;
+  }
+
+  function videoEnd() {
+    if (!videoSaved) return;
+    ({ tab, levelChoice, viewMode, transparent, judge } = videoSaved);
+    cam = videoSaved.cam;
+    videoSaved = null;
+    flashes = [];
+    if (tab) prepareTab();
+  }
+
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
 
   return {
     isOpen: () => open,
+    videoBegin, videoFrame, videoEnd,
     showTabStrip,
     cameraBehind,
     cameraOff: () => setView("game"),

@@ -27,6 +27,7 @@
     <Compile Include="PsarcLibrary.fs" />
     <Compile Include="PhoneVideo.fs" />
     <Compile Include="PhoneAdb.fs" />
+    <Compile Include="Studio.fs" />
     <Compile Include="SongPackage.fs" />
     <Compile Include="Lan.fs" />
     <Compile Include="WebUi.fs" />

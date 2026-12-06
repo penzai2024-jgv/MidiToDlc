@@ -974,6 +974,95 @@ let private videoJob (ctx: HttpContext) : IResult =
 let private videoReveal (ctx: HttpContext) : IResult =
     if PhoneVideo.reveal (string ctx.Request.RouteValues["id"]) then Results.Ok() else Results.NotFound()
 
+// Estudio de videos: solo desde este PC
+let private localOnly (ctx: HttpContext) (work: unit -> Task<IResult>) : Task<IResult> =
+    if not (Lan.isLocal ctx) then Task.FromResult(Results.StatusCode 403) else work ()
+
+let private studioError (e: exn) = Results.BadRequest {| error = e.Message |}
+
+let private studioStart (ctx: HttpContext) : Task<IResult> =
+    localOnly ctx (fun () ->
+        task {
+            try
+                use! doc = Text.Json.JsonDocument.ParseAsync(ctx.Request.Body)
+                let root = doc.RootElement
+                let text (name: string) =
+                    match root.TryGetProperty name with
+                    | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString()
+                    | _ -> ""
+                let number (name: string) =
+                    match root.TryGetProperty name with
+                    | true, v when v.ValueKind = Text.Json.JsonValueKind.Number -> v.GetDouble()
+                    | _ -> nan
+                match Library.tryFind (text "songId") with
+                | None -> return Results.NotFound {| error = "No encontré la canción." |}
+                | Some song ->
+                    let fade = match root.TryGetProperty "fade" with | true, v -> v.ValueKind = Text.Json.JsonValueKind.True | _ -> false
+                    let id = Studio.start song (text "audio") (text "without") (number "from") (number "length") (text "name") fade
+                    return Results.Ok {| job = id; fps = Studio.fps |}
+            with e -> return studioError e
+        })
+
+let private studioListen (ctx: HttpContext) : Task<IResult> =
+    localOnly ctx (fun () ->
+        task {
+            try
+                use! doc = Text.Json.JsonDocument.ParseAsync(ctx.Request.Body)
+                let root = doc.RootElement
+                let text (name: string) =
+                    match root.TryGetProperty name with
+                    | true, v when v.ValueKind = Text.Json.JsonValueKind.String -> v.GetString()
+                    | _ -> ""
+                let number (name: string) =
+                    match root.TryGetProperty name with
+                    | true, v when v.ValueKind = Text.Json.JsonValueKind.Number -> v.GetDouble()
+                    | _ -> nan
+                match Library.tryFind (text "songId") with
+                | None -> return Results.NotFound {| error = "No encontré la canción." |}
+                | Some song ->
+                    let! bytes = Studio.listen song (text "audio") (text "without") (number "from") (number "length")
+                    return Results.File(bytes, "audio/wav")
+            with e -> return studioError e
+        })
+
+let private studioVideo (ctx: HttpContext) : Task<IResult> =
+    localOnly ctx (fun () ->
+        task {
+            let! ok = Studio.append (string ctx.Request.RouteValues["id"]) ctx.Request.Body
+            return if ok then Results.Ok() else Results.NotFound()
+        })
+
+let private studioAudio (ctx: HttpContext) : Task<IResult> =
+    localOnly ctx (fun () ->
+        task {
+            let! ok = Studio.saveAudio (string ctx.Request.RouteValues["id"]) ctx.Request.Body
+            return if ok then Results.Ok() else Results.NotFound()
+        })
+
+let private studioFinish (ctx: HttpContext) : Task<IResult> =
+    localOnly ctx (fun () ->
+        task {
+            try
+                let! path = Studio.finish (string ctx.Request.RouteValues["id"])
+                return Results.Ok {| name = Path.GetFileName path; folder = Studio.videosRoot |}
+            with e -> return studioError e
+        })
+
+let private studioCancel (ctx: HttpContext) : Task<IResult> =
+    localOnly ctx (fun () ->
+        Studio.cancel (string ctx.Request.RouteValues["id"])
+        Task.FromResult(Results.Ok()))
+
+let private studioFile (ctx: HttpContext) : Task<IResult> =
+    localOnly ctx (fun () ->
+        match Studio.filePath (string ctx.Request.RouteValues["id"]) with
+        | Some path -> Task.FromResult(Results.File(path, "video/mp4", enableRangeProcessing = true))
+        | None -> Task.FromResult(Results.NotFound()))
+
+let private studioReveal (ctx: HttpContext) : Task<IResult> =
+    localOnly ctx (fun () ->
+        Task.FromResult(if Studio.reveal (string ctx.Request.RouteValues["id"]) then Results.Ok() else Results.NotFound()))
+
 // El celular por USB (adb)
 let private usbResult (r: Result<'a, string>) =
     match r with
@@ -1096,6 +1185,14 @@ let run (port: int) (openBrowser: bool) =
     app.MapPost("/api/video/segments", Func<HttpContext, Task<IResult>>(videoSegments)) |> ignore
     app.MapGet("/api/video/merge/{id}", Func<HttpContext, IResult>(videoJob)) |> ignore
     app.MapPost("/api/video/merge/{id}/reveal", Func<HttpContext, IResult>(videoReveal)) |> ignore
+    app.MapPost("/api/studio/start", Func<HttpContext, Task<IResult>>(studioStart)) |> ignore
+    app.MapPost("/api/studio/listen", Func<HttpContext, Task<IResult>>(studioListen)) |> ignore
+    app.MapPost("/api/studio/{id}/video", Func<HttpContext, Task<IResult>>(studioVideo)) |> ignore
+    app.MapPost("/api/studio/{id}/audio", Func<HttpContext, Task<IResult>>(studioAudio)) |> ignore
+    app.MapPost("/api/studio/{id}/finish", Func<HttpContext, Task<IResult>>(studioFinish)) |> ignore
+    app.MapDelete("/api/studio/{id}", Func<HttpContext, Task<IResult>>(studioCancel)) |> ignore
+    app.MapGet("/api/studio/{id}/file", Func<HttpContext, Task<IResult>>(studioFile)) |> ignore
+    app.MapPost("/api/studio/{id}/reveal", Func<HttpContext, Task<IResult>>(studioReveal)) |> ignore
 
     let url = $"http://localhost:%d{port}"
     printfn "MidiToDlc abierto en %s  (cierra esta ventana para salir)" url

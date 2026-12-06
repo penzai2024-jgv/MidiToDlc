@@ -9,6 +9,43 @@ window.Sampler = (() => {
   const OUTPUT_GAIN = 2;   // parejo con el sintetizador sencillo y con el audio de la canción
   const ACOUSTIC_PIANO = 0, STEEL_GUITAR = 25, ELECTRIC_BASS = 33;
   const BANK_SELECT_CC = 0, TONE_CCS = [72, 74, 75], TONE_NORMAL = 64;
+  const RENDER_RATE = 44100, RENDER_QUANTUM = 128;
+
+  /* Con qué instrumento pueden sonar las notas: el más parecido al de la canción ayuda a comparar de oído.
+     program/bank: sonido del banco MuseScore General; controls: controladores MIDI que le cambian el color
+     (74 brillo, 75 caída, 72 relajación; 64 es lo normal). Lo usan el editor de notas y el Estudio de videos. */
+  const SOUNDS = {
+    bass: [
+      { id: "bass-finger", label: "Bajo eléctrico", program: 33 },
+      { id: "bass-pick", label: "Bajo con púa", program: 34 },
+      { id: "bass-fretless", label: "Bajo sin trastes", program: 35 },
+      { id: "bass-acoustic", label: "Bajo acústico", program: 32 },
+      // El banco no trae ukelele bajo: es el bajo acústico más opaco y con menos sustain, como suenan las cuerdas de goma
+      { id: "bass-uke", label: "Ukelele bajo", program: 32, controls: { 74: 22, 75: 40, 72: 34 } },
+      { id: "upright-pizz", label: "Contrabajo (pizzicato)", program: 45, bank: 50 },
+      { id: "upright-bow", label: "Contrabajo con arco", program: 43 },
+      { id: "cello", label: "Cello", program: 42 },
+    ],
+    guitar: [
+      { id: "gtr-steel", label: "Guitarra acústica", program: 25 },
+      { id: "gtr-nylon", label: "Guitarra clásica (nylon)", program: 24 },
+      { id: "gtr-clean", label: "Guitarra eléctrica limpia", program: 27 },
+      { id: "gtr-overdrive", label: "Guitarra eléctrica con overdrive", program: 29 },
+      { id: "gtr-dist", label: "Guitarra eléctrica distorsionada", program: 30 },
+    ],
+    // Las pistas que no son de cuerda (teclados, cuerdas, vientos…)
+    other: [
+      { id: "piano", label: "Piano", program: 0 },
+      { id: "epiano", label: "Piano eléctrico", program: 4 },
+      { id: "organ", label: "Órgano", program: 16 },
+      { id: "strings", label: "Cuerdas (orquesta)", program: 48 },
+      { id: "pad", label: "Colchón de sintetizador", program: 89 },
+      { id: "synth-lead", label: "Sintetizador", program: 81 },
+      { id: "choir", label: "Coro", program: 52 },
+      { id: "flute", label: "Flauta", program: 73 },
+      { id: "sax", label: "Saxo", program: 65 },
+    ],
+  };
 
   let synth = null;
   let loading = null;
@@ -25,20 +62,21 @@ window.Sampler = (() => {
     return /guit/i.test(track.name) ? STEEL_GUITAR : ACOUSTIC_PIANO;
   }
 
+  function configureChannel(target, channel, track, volume) {
+    target.midiChannels[channel].setDrums(track.drum);
+    if (volume != null) target.controllerChange(channel, VOLUME_CC, volume);
+    if (track.drum) return;
+    target.controllerChange(channel, BANK_SELECT_CC, track.bank || 0);
+    target.programChange(channel, programOf(track));
+    // Color del sonido (brillo, caída, relajación): lo normal salvo que la pista pida otro
+    TONE_CCS.forEach(cc => target.controllerChange(channel, cc, track.controls?.[cc] ?? TONE_NORMAL));
+  }
+
   function assignTracks() {
     channels = new Map();
     tracks.slice(0, CHANNELS).forEach((track, channel) => {
       channels.set(track, channel);
-      for (let g = 0; g < GROUPS; g++) {
-        const real = channel + g * CHANNELS;
-        synth.midiChannels[real].setDrums(track.drum);
-        if (!track.drum) {
-          synth.controllerChange(real, BANK_SELECT_CC, track.bank || 0);
-          synth.programChange(real, programOf(track));
-          // Color del sonido (brillo, caída, relajación): lo normal salvo que la pista pida otro
-          TONE_CCS.forEach(cc => synth.controllerChange(real, cc, track.controls?.[cc] ?? TONE_NORMAL));
-        }
-      }
+      for (let g = 0; g < GROUPS; g++) configureChannel(synth, channel + g * CHANNELS, track);
     });
   }
 
@@ -48,10 +86,19 @@ window.Sampler = (() => {
     });
   }
 
+  /* El banco se descarga una vez; el sintetizador se queda con lo que recibe, así que se le pasa una copia */
+  let bankBytes = null;
+  async function bankCopy() {
+    if (!bankBytes) {
+      const res = await fetch(BANK_URL);
+      if (!res.ok) throw new Error("Falta el banco de sonidos.");
+      bankBytes = await res.arrayBuffer();
+    }
+    return bankBytes.slice(0);
+  }
+
   async function start(ctx) {
-    const res = await fetch(BANK_URL);
-    if (!res.ok) throw new Error("Falta el banco de sonidos.");
-    const bank = await res.arrayBuffer();
+    const bank = await bankCopy();
     await ctx.audioWorklet.addModule(PROCESSOR_URL);
     const created = new SpessaSynthLib.WorkletSynthesizer(ctx);
     await created.isReady;
@@ -106,5 +153,38 @@ window.Sampler = (() => {
     applyVolumes(group);
   }
 
-  return { load, setOutput, setTracks, has, note, setAudible, silence };
+  /* Las notas de las pistas en un audio, sin tiempo real (para los videos del Estudio).
+     parts: [{ track, volume, notes: [[segundo, duración, tono, fuerza]] }], con el segundo contado desde el inicio del audio;
+     track puede traer otro program/bank/controls para que suene con otro instrumento; volume va de 0 a 127 */
+  async function renderOffline(parts, lengthS) {
+    const ctx = new OfflineAudioContext(2, Math.ceil(lengthS * RENDER_RATE), RENDER_RATE);
+    await ctx.audioWorklet.addModule(PROCESSOR_URL);
+    const offline = new SpessaSynthLib.WorkletSynthesizer(ctx);
+    await offline.isReady;
+    await offline.soundBankManager.addSoundBank(await bankCopy(), "main");
+    await offline.isReady;
+    offline.setSystemParameter("gain", OUTPUT_GAIN);
+    offline.connect(ctx.destination);
+    // El sintetizador empieza a contar el tiempo cuando ya suena: las notas se programan con el audio andando
+    const begin = RENDER_QUANTUM / RENDER_RATE;
+    const scheduled = ctx.suspend(begin).then(async () => {
+      parts.slice(0, CHANNELS).forEach(({ track, volume, notes }, channel) => {
+        configureChannel(offline, channel, track, volume);
+        notes.forEach(([t, dur, pitch, velocity]) => {
+          const at = Math.max(t, begin);
+          offline.noteOn(channel, pitch, Math.round(velocity), { time: at });
+          offline.noteOff(channel, pitch, { time: at + dur });
+        });
+      });
+      await offline.getSnapshot();   // ida y vuelta: todo lo programado ya llegó
+      await ctx.resume();
+    });
+    const rendering = ctx.startRendering();
+    await scheduled;
+    const buffer = await rendering;
+    offline.destroy();
+    return buffer;
+  }
+
+  return { load, setOutput, setTracks, has, note, setAudible, silence, renderOffline, SOUNDS };
 })();
