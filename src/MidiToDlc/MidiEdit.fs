@@ -1,4 +1,4 @@
-/// Cambios a mano en un MIDI de la biblioteca: quitar las notas que no suenan en la canción.
+/// Cambios a mano en un MIDI de la biblioteca: quitar las notas que no suenan en la canción y unir las de un sostenido.
 /// Antes del primer cambio se guarda una copia, para poder volver al MIDI como estaba.
 module MidiToDlc.MidiEdit
 
@@ -24,8 +24,9 @@ let private parsePart (partId: string) =
         | _ -> None
     | _ -> None
 
-/// Quita de esa pista las notas pedidas: (inicio en ms, tono). Devuelve cuántas quitó.
-let removeNotes (path: string) (partId: string) (targets: (float * int) list) =
+/// Cambia esa pista: quita las notas pedidas (inicio en ms, tono) y alarga otras hasta un final en ms
+/// (inicio, tono, final), que es como quedan unidas las notas de un sostenido. Devuelve (quitadas, alargadas).
+let editNotes (path: string) (partId: string) (removals: (float * int) list) (lengthens: (float * int * float) list) =
     match parsePart partId with
     | None -> failwith "No reconozco esa pista del MIDI."
     | Some(trackIndex, channel) ->
@@ -34,28 +35,45 @@ let removeNotes (path: string) (partId: string) (targets: (float * int) list) =
         if trackIndex >= chunks.Length then failwith "Esa pista ya no está en el MIDI."
         let tempoMap = midi.GetTempoMap()
         let ms (ticks: int64) = float (TimeConverter.ConvertTo<MetricTimeSpan>(ticks, tempoMap).TotalMicroseconds) / 1000.0
+        let ticksAt (atMs: float) = TimeConverter.ConvertFrom(MetricTimeSpan(int64 (atMs * 1000.0)), tempoMap)
         use manager = chunks[trackIndex].ManageNotes()
         let candidates =
             manager.Objects
             |> Seq.filter (fun n -> int (FourBitNumber.op_Implicit n.Channel : byte) = channel)
             |> Seq.toList
-        // Cada nota pedida quita una sola nota (la más cercana en tiempo): si hay dos iguales encimadas, la otra queda
-        let chosen = Collections.Generic.HashSet<Note>(HashIdentity.Reference)
-        for startMs, pitch in targets do
+        // Cada pedido toca una sola nota (la más cercana en tiempo): si hay dos iguales encimadas, la otra queda
+        let used = Collections.Generic.HashSet<Note>(HashIdentity.Reference)
+        let find (startMs: float) (pitch: int) =
             candidates
             |> List.filter (fun n ->
-                not (chosen.Contains n)
+                not (used.Contains n)
                 && int (SevenBitNumber.op_Implicit n.NoteNumber : byte) = pitch
                 && abs (ms n.Time - startMs) <= TimeToleranceMs)
             |> List.sortBy (fun n -> abs (ms n.Time - startMs))
             |> List.tryHead
-            |> Option.iter (chosen.Add >> ignore)
-        if chosen.Count > 0 then
+        let chosen = Collections.Generic.HashSet<Note>(HashIdentity.Reference)
+        for startMs, pitch in removals do
+            find startMs pitch |> Option.iter (fun n -> used.Add n |> ignore; chosen.Add n |> ignore)
+        let mutable lengthened = 0
+        for startMs, pitch, endMs in lengthens do
+            match find startMs pitch with
+            | Some n ->
+                used.Add n |> ignore
+                let endTicks = ticksAt endMs
+                if endTicks > n.Time then
+                    n.Length <- endTicks - n.Time
+                    lengthened <- lengthened + 1
+            | None -> ()
+        if chosen.Count > 0 || lengthened > 0 then
             manager.Objects.Remove(chosen)
             manager.SaveChanges()
             if not (hasBackup path) then File.Copy(path, backupOf path)
             midi.Write(path, true)
-        chosen.Count
+        chosen.Count, lengthened
+
+/// Quita de esa pista las notas pedidas: (inicio en ms, tono). Devuelve cuántas quitó.
+let removeNotes (path: string) (partId: string) (targets: (float * int) list) =
+    editNotes path partId targets [] |> fst
 
 /// Vuelve al MIDI como estaba antes de los cambios a mano
 let restore (path: string) =

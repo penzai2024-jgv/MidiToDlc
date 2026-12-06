@@ -414,6 +414,7 @@ let private songJson (song: Library.Song) =
        artName = Option.toObj song.ArtName
        settings = song.Settings
        updatedAt = song.UpdatedAt
+       createdAt = song.CreatedAt
        hasLyrics = (try Lyrics.hasLyrics song with _ -> false)
        difficulty = difficulty song
        stems = Library.stemPaths song |> Array.map Library.stemName |}
@@ -503,10 +504,16 @@ let private removeMidiNotes (ctx: HttpContext) : Task<IResult> =
                 let notes =
                     [ for n in root.GetProperty("notes").EnumerateArray() ->
                           n[0].GetDouble(), n[1].GetInt32() ]
-                if notes.IsEmpty then return Results.BadRequest {| error = "No hay notas para quitar." |}
+                // Notas unidas: la primera se alarga hasta el final de la última; las demás van en notes
+                let lengthen =
+                    match root.TryGetProperty("lengthen") with
+                    | true, list ->
+                        [ for n in list.EnumerateArray() -> n[0].GetDouble(), n[1].GetInt32(), n[2].GetDouble() ]
+                    | _ -> []
+                if notes.IsEmpty && lengthen.IsEmpty then return Results.BadRequest {| error = "No hay cambios para guardar." |}
                 else
-                    let removed = MidiEdit.removeNotes path part notes
-                    return Results.Ok {| removed = removed; edited = MidiEdit.hasBackup path |}
+                    let removed, lengthened = MidiEdit.editNotes path part notes lengthen
+                    return Results.Ok {| removed = removed; lengthened = lengthened; edited = MidiEdit.hasBackup path |}
             with e ->
                 return Results.BadRequest {| error = String.Join(" ", errorMessages e |> List.distinct) |}
     }
@@ -594,6 +601,39 @@ let private separateStems (ctx: HttpContext) : Task<IResult> =
 let private stemFile (ctx: HttpContext) : IResult =
     let index = match Int32.TryParse(string ctx.Request.RouteValues["index"]) with | true, i -> i | _ -> -1
     songFile (routeSong ctx |> Option.bind (fun song -> Library.stemPaths song |> Array.tryItem index))
+
+/// Una imagen de calor a la vez: cada una ocupa la CPU unos segundos
+let private heatGate = new Threading.SemaphoreSlim(1)
+
+/// Imagen de calor de una pista separada (src = su número) o del audio (src = audio), para el editor de notas.
+let private songHeat (ctx: HttpContext) : Task<IResult> =
+    task {
+        match routeSong ctx with
+        | None -> return Results.NotFound()
+        | Some song ->
+            let src = string ctx.Request.Query["src"]
+            let source =
+                if src = "audio" then Library.assetPath song "audio"
+                else
+                    match Int32.TryParse src with
+                    | true, i -> Library.stemPaths song |> Array.tryItem i
+                    | _ -> None
+            match source with
+            | Some path when File.Exists path ->
+                let out = Library.heatPath song path
+                try
+                    if not (File.Exists out) then
+                        do! heatGate.WaitAsync()
+                        try
+                            if not (File.Exists out) then
+                                do! AudioToMidi.heatMap path out (printfn "%s") |> Async.StartAsTask
+                        finally
+                            heatGate.Release() |> ignore
+                    return Results.File(out, "application/octet-stream")
+                with e ->
+                    return Results.BadRequest {| error = String.Join(" ", errorMessages e |> List.distinct) |}
+            | _ -> return Results.NotFound()
+    }
 
 let private deleteStems (ctx: HttpContext) : IResult =
     match routeSong ctx with
@@ -979,6 +1019,7 @@ let run (port: int) (openBrowser: bool) =
     app.MapPost("/api/songs/{id}/stems/adopt", Func<HttpContext, Task<IResult>>(adoptSeparated)) |> ignore
     app.MapGet("/api/songs/{id}/stems/{index}", Func<HttpContext, IResult>(stemFile)) |> ignore
     app.MapDelete("/api/songs/{id}/stems", Func<HttpContext, IResult>(deleteStems)) |> ignore
+    app.MapGet("/api/songs/{id}/heat", Func<HttpContext, Task<IResult>>(songHeat)) |> ignore
     app.MapGet("/api/songs/{id}/customsforge", Func<HttpContext, Task<IResult>>(songCustomsForge)) |> ignore
     app.MapPost("/api/songs/{id}/drive", Func<HttpContext, Task<IResult>>(songDrive)) |> ignore
     app.MapGet("/api/lookup", Func<HttpContext, Task<IResult>>(lookupSong)) |> ignore

@@ -39,6 +39,16 @@ OGG_BLOCK = 32768   # muestras por escritura al guardar en OGG
 # se filtra de otros instrumentos (en Presencia, ~180 notas de bajo con la pista a −40 dB o menos).
 # Una nota queda solo si durante ella la pista suena a menos de GATE_DB de su parte fuerte.
 GATE_DB = 30.0
+# Unir pedazos de una nota sostenida: hueco máximo, y lo que cuenta como ataque nuevo (fuerza de
+# ataque relativa al percentil 95, o subida de volumen). Medido con el bajo de Presencia.
+JOIN_GAP_S = 0.06
+JOIN_ONSET = 0.7
+JOIN_LOUDER = 1.3
+# Del Si grave de un bajo de 5 cuerdas (23; también cubre Drop D) al traste 24 de la cuerda Sol (67).
+# La afinación real la ajusta FretAssigner al digitar.
+BASS_LOWEST, BASS_HIGHEST = 23, 67
+OCTAVE_GLITCH_S = 0.2   # solo las notas cortas pueden ser un armónico mal oído
+BLIP_S = 0.09           # más corta que una semicorchea a 150 BPM: no es una nota que se toque aparte
 # Medido con Presencia: las notas de Basic Pitch quedaban ~27 ms antes que el ataque, en bajo y guitarra
 ONSET_DELAY_S = 0.027
 # desfase.py lo busca para no medir un MIDI que ya está en el tiempo del audio
@@ -134,10 +144,96 @@ def transcribe(stem, path):
     notes = [(float(s), float(e), int(p), float(a)) for s, e, p, a, *_ in events
              if a >= cfg["min_amp"] and e - s >= cfg["min_len"]]
     notes = gate_by_level(notes, path)
+    notes.sort(key=lambda n: (n[0], n[2]))
+    notes = limit_polyphony(notes, cfg["max_poly"])
+    if stem == "bass":
+        notes = playable_bass(notes)
+    # Después de corregir octavas: una nota llevada a su octava puede quedar pegada a su vecina igual
+    notes = join_sustained(notes, path)
     # Basic Pitch marca las notas un poco antes de que se oigan; corrido así, el MIDI va sin desfase
     notes = [(s + ONSET_DELAY_S, e + ONSET_DELAY_S, p, a) for s, e, p, a in notes]
     notes.sort(key=lambda n: (n[0], n[2]))
-    return limit_polyphony(notes, cfg["max_poly"])
+    return notes
+
+
+def join_sustained(notes, path):
+    """Une la misma nota cortada en pedazos: si la siguiente empieza pegada y en el audio no hay un ataque
+    nuevo, es la misma nota que sigue sonando (arco de cello, bajo sostenido). Con Presencia, Basic Pitch
+    partía así unas 450 notas del bajo; las otras ~175 pegadas sí tenían ataque y eran notas repetidas."""
+    import librosa
+    audio, sr = librosa.load(path, sr=22050, mono=True)
+    hop = 256
+    if len(audio) < hop * 8 or not notes:
+        return notes
+    fps = sr / hop
+    onset = librosa.onset.onset_strength(y=audio, sr=sr, hop_length=hop)
+    onset = onset / (np.percentile(onset, 95) + 1e-9)
+    rms = librosa.feature.rms(y=audio, hop_length=hop)[0]
+
+    def reattacked(t):
+        f = int(t * fps)
+        if f >= len(onset):
+            return True
+        strong = onset[max(0, f - 3): f + 4].max() >= JOIN_ONSET
+        before = rms[max(0, f - 6): max(1, f - 1)].mean() + 1e-9
+        louder = rms[f: f + 6].max() / before >= JOIN_LOUDER
+        return strong or louder
+
+    by_pitch = {}
+    for n in sorted(notes):
+        by_pitch.setdefault(n[2], []).append(n)
+    joined = []
+    for same in by_pitch.values():
+        current = list(same[0])
+        for s, e, p, a in same[1:]:
+            if s - current[1] <= JOIN_GAP_S and not reattacked(s):
+                current[1] = max(current[1], e)
+                current[3] = max(current[3], a)
+            else:
+                joined.append(tuple(current))
+                current = [s, e, p, a]
+        joined.append(tuple(current))
+    if len(joined) < len(notes):
+        progress(f"Se unieron {len(notes) - len(joined)} pedazos de notas sostenidas.")
+    return joined
+
+
+def playable_bass(notes):
+    """Deja la línea de bajo tocable: dentro del mástil, sin saltos de octava falsos (Basic Pitch a veces
+    oye el armónico) y sin notitas sueltas en medio de una nota que sigue. La digitación más cómoda la
+    elige después FretAssigner, que minimiza los saltos de la mano."""
+    notes = [list(n) for n in sorted(notes)]
+    moved = dropped = 0
+    for n in notes:
+        while n[2] < BASS_LOWEST:
+            n[2] += 12; moved += 1
+        while n[2] > BASS_HIGHEST:
+            n[2] -= 12; moved += 1
+
+    # Una nota corta a una octava (o más) de sus dos vecinas, que cerca de ellas quedaría junto a ellas, es un armónico
+    for i in range(1, len(notes) - 1):
+        prev, n, nxt = notes[i - 1], notes[i], notes[i + 1]
+        if n[1] - n[0] > OCTAVE_GLITCH_S:
+            continue
+        near = (prev[2] + nxt[2]) / 2
+        best = min((n[2] + 12 * k for k in (-2, -1, 1, 2) if BASS_LOWEST <= n[2] + 12 * k <= BASS_HIGHEST),
+                   key=lambda p: abs(p - near), default=n[2])
+        if abs(n[2] - near) >= 10 and abs(best - near) <= 5:
+            n[2] = best; moved += 1
+
+    # Notita entre dos pedazos de la misma nota: es un roce o un error, la nota sigue sonando
+    kept = []
+    for i, n in enumerate(notes):
+        prev = kept[-1] if kept else None
+        nxt = notes[i + 1] if i + 1 < len(notes) else None
+        if (prev and nxt and n[1] - n[0] < BLIP_S and prev[2] == nxt[2] != n[2]
+                and n[0] - prev[1] <= JOIN_GAP_S and nxt[0] - n[1] <= JOIN_GAP_S):
+            prev[1] = n[1]; dropped += 1
+            continue
+        kept.append(n)
+    if moved or dropped:
+        progress(f"Bajo tocable: {moved} notas llevadas a su octava y {dropped} notitas sueltas quitadas.")
+    return [tuple(n) for n in kept]
 
 
 def gate_by_level(notes, path):

@@ -40,6 +40,17 @@
   button.mute[aria-pressed="true"] { color: var(--ink-3); text-decoration: line-through; border-style: dashed; }
   button.mute[aria-pressed="true"]::before { content: "🔇 "; }
   button.mute[aria-pressed="true"] + input[type=range] { opacity: .35; }
+  /* Calor: encendido muestra la franja, no silencia */
+  button.heat::before, button.heat[aria-pressed="true"]::before { content: none; }
+  button.heat[aria-pressed="false"] { color: var(--ink-3); border-style: dashed; text-decoration: none; }
+  button.heat[aria-pressed="true"] { color: var(--ink); text-decoration: none; border-style: solid; border-color: var(--go); }
+  .lbl { color: var(--ink-3); font-size: 12px; }
+  button.seg { padding: 0 12px; }
+  .group button.seg + button.seg { margin-left: -9px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+  .group button.seg:has(+ button.seg) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  button.seg[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--ground); }
+  .check { display: flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 13px; cursor: pointer; }
+  .check input { accent-color: var(--go); width: 16px; height: 16px; margin: 0; }
   select { height: 34px; max-width: 220px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--panel-2); color: var(--ink); font: 13px var(--ui); }
   input[type=range] { width: 96px; accent-color: var(--go); }
   .time { min-width: 76px; font: 600 15px var(--ui); font-variant-numeric: tabular-nums; }
@@ -68,6 +79,17 @@
     <select id="stem"></select>
   </div>
   <div class="group">
+    <label for="instrument">Notas con</label>
+    <select id="instrument"></select>
+  </div>
+  <div class="group" role="group" aria-label="Qué hace el clic en una nota">
+    <span class="lbl">Clic</span>
+    <button type="button" id="modeDelete" class="seg" aria-pressed="true" title="Clic en una nota: marcarla para borrar">Borrar</button>
+    <button type="button" id="modeJoin" class="seg" aria-pressed="false" title="Clic en una nota: unirla con la siguiente igual, como una nota sostenida (tecla U; o Mayús+clic)">Unir</button>
+  </div>
+  <label class="check" title="Lo que borres o unas en un compás se hace también en los compases que se repiten igual"><input type="checkbox" id="repeat" checked> En compases iguales</label>
+  <button type="button" id="heat" class="mute heat" aria-pressed="true" title="Mostrar u ocultar la imagen de calor de la pista">Calor</button>
+  <div class="group">
     <button type="button" id="muteStem" class="mute" aria-pressed="false" title="Silenciar la pista (tecla P)">Pista</button>
     <input type="range" id="stemVol" min="0" max="100" value="90" aria-label="Volumen de la pista">
   </div>
@@ -89,8 +111,8 @@
   <div class="msg" id="msg" hidden></div>
 </main>
 <footer>
-  <span id="status" role="status">Clic en una nota para marcarla para borrar. Clic en un espacio vacío para ir a ese momento.</span>
-  <span class="keys">Espacio: tocar · P / N: silenciar pista / notas · Ctrl+Z: deshacer · Ctrl+rueda: zoom</span>
+  <span id="status" role="status">Clic en una nota para marcarla para borrar. Mayús+clic une la nota con la siguiente igual. Clic en un espacio vacío para ir a ese momento.</span>
+  <span class="keys">Espacio: tocar · P / N: silenciar pista / notas · U: borrar / unir · Mayús+clic: unir · Ctrl+Z: deshacer · Ctrl+rueda: zoom</span>
 </footer>
 <script src="vendor/spessasynth_lib.min.js"></script>
 <script src="sampler.js"></script>

@@ -11,6 +11,7 @@ window.Library = (() => {
   const DIFFICULTY_STEPS = [1.5, 2.5, 4, 6];
   const SORTS = {
     recent: () => 0,
+    created: (a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""),
     title: (a, b) => songName(a).localeCompare(songName(b), "es"),
     artist: (a, b) => (a.artist || "~").localeCompare(b.artist || "~", "es") || songName(a).localeCompare(songName(b), "es"),
     level: (a, b) => a.difficulty - b.difficulty,
@@ -104,6 +105,12 @@ window.Library = (() => {
     return found.map((s, i) => [s, i]).sort(([a, i], [b, j]) => sort(a, b) || i - j).map(([s]) => s);
   }
 
+  function createdText(iso) {
+    const d = new Date(iso);
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    return d.toLocaleString("es", { day: "numeric", month: "short", year: sameYear ? undefined : "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+
   function rowInfo(song) {
     const settings = parse(song.settings);
     const parts = [];
@@ -112,6 +119,8 @@ window.Library = (() => {
     if (settings.album && settings.album !== "Custom") parts.push(settings.year ? `${settings.album} (${settings.year})` : settings.album);
     parts.push(song.audioName ? "con audio" : "sin audio");
     if (settings.offset) parts.push(`desfase ${offsetText(settings.offset)}`);
+    // Con la fecha y la hora se distingue la última versión de un MIDI que se generó varias veces
+    if (song.createdAt) parts.push(`creada ${createdText(song.createdAt)}`);
     return parts.join(" · ");
   }
 

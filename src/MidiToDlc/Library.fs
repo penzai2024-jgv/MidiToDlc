@@ -18,7 +18,30 @@ type Song =
       AudioName: string option
       ArtName: string option
       Settings: string
-      UpdatedAt: string }
+      UpdatedAt: string
+      CreatedAt: string }
+
+/// Las bases viejas no tenían fecha de creación: se toma la de la carpeta de cada canción.
+let private addCreatedAt (connection: SqliteConnection) =
+    use info = connection.CreateCommand()
+    info.CommandText <- "SELECT COUNT(*) FROM pragma_table_info('songs') WHERE name = 'created_at'"
+    if Convert.ToInt64(info.ExecuteScalar()) = 0L then
+        use alter = connection.CreateCommand()
+        alter.CommandText <- "ALTER TABLE songs ADD COLUMN created_at TEXT"
+        alter.ExecuteNonQuery() |> ignore
+        let existing =
+            use select = connection.CreateCommand()
+            select.CommandText <- "SELECT id, updated_at FROM songs"
+            use r = select.ExecuteReader()
+            [ while r.Read() do yield r.GetString 0, r.GetString 1 ]
+        for id, updated in existing do
+            let dir = Path.Combine(root, id)
+            let created = if Directory.Exists dir then Directory.GetCreationTimeUtc(dir).ToString("o") else updated
+            use set = connection.CreateCommand()
+            set.CommandText <- "UPDATE songs SET created_at = $c WHERE id = $id"
+            set.Parameters.AddWithValue("$c", created) |> ignore
+            set.Parameters.AddWithValue("$id", id) |> ignore
+            set.ExecuteNonQuery() |> ignore
 
 let private connect () =
     Directory.CreateDirectory(root) |> ignore
@@ -37,6 +60,7 @@ let private connect () =
              settings TEXT NOT NULL,
              updated_at TEXT NOT NULL)"""
     command.ExecuteNonQuery() |> ignore
+    addCreatedAt connection
     connection
 
 let private run (connection: SqliteConnection) (sql: string) (args: (string * obj) list) =
@@ -46,7 +70,7 @@ let private run (connection: SqliteConnection) (sql: string) (args: (string * ob
         command.Parameters.AddWithValue(name, (if isNull value then box DBNull.Value else value)) |> ignore
     command
 
-let private columns = "id, title, artist, midi_names, audio_name, art_name, settings, updated_at"
+let private columns = "id, title, artist, midi_names, audio_name, art_name, settings, updated_at, created_at"
 
 let private readSong (r: SqliteDataReader) =
     let optional (i: int) = if r.IsDBNull i then None else Some(r.GetString i)
@@ -57,7 +81,8 @@ let private readSong (r: SqliteDataReader) =
       AudioName = optional 4
       ArtName = optional 5
       Settings = r.GetString 6
-      UpdatedAt = r.GetString 7 }
+      UpdatedAt = r.GetString 7
+      CreatedAt = if r.IsDBNull 8 then r.GetString 7 else r.GetString 8 }
 
 let private query (connection: SqliteConnection) (where: string) (args: (string * obj) list) =
     use command = run connection $"SELECT {columns} FROM songs {where}" args
@@ -93,7 +118,7 @@ let register (midis: (string * string) list) =
         let names = midis |> List.map snd |> List.toArray
         use insert =
             run connection
-                "INSERT INTO songs (id, fingerprint, title, artist, midi_names, settings, updated_at) VALUES ($id, $f, '', '', $names, '{}', $at)"
+                "INSERT INTO songs (id, fingerprint, title, artist, midi_names, settings, updated_at, created_at) VALUES ($id, $f, '', '', $names, '{}', $at, $at)"
                 [ "$id", box id; "$f", box fingerprint; "$names", box (JsonSerializer.Serialize names); "$at", box (now ()) ]
         insert.ExecuteNonQuery() |> ignore
         (query connection "WHERE id = $id" [ "$id", box id ] |> List.head), true
@@ -161,6 +186,12 @@ let saveStems (song: Song) (files: (string * (Stream -> unit)) list) =
     |> List.iteri (fun i (name, copy) ->
         use stream = File.Create(Path.Combine(dir, $"%d{i}_%s{name}"))
         copy stream)
+
+/// Dónde va la imagen de calor de una pista. El nombre lleva tamaño y fecha del archivo: si la pista
+/// se cambia, la imagen vieja ya no se usa.
+let heatPath (song: Song) (source: string) =
+    let info = FileInfo source
+    Path.Combine(root, song.Id, "heat", $"%s{info.Name}_%d{info.Length}_%d{info.LastWriteTimeUtc.Ticks}.heat")
 
 let deleteStems (song: Song) =
     let dir = stemsDir song

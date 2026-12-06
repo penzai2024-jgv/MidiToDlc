@@ -162,6 +162,14 @@ let separateAll (audioPath: string) (outDir: string) (log: string -> unit) : Asy
                   stem.Name, stem.Value.GetString() ]
     }
 
+/// Calcula la imagen de calor (una fila por semitono) de una pista para el editor de notas.
+let heatMap (audioPath: string) (outPath: string) (log: string -> unit) : Async<unit> =
+    async {
+        Directory.CreateDirectory(Path.GetDirectoryName outPath) |> ignore
+        use! _ = runScript "espectro.py" [ audioPath; outPath ] "La imagen de calor" log
+        return ()
+    }
+
 /// Mide cuánto hay que desplazar las notas del MIDI para que coincidan con el audio.
 let detectOffset (midiPath: string) (audioPath: string) (log: string -> unit) : Async<DetectedOffset> =
     async {
