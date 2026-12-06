@@ -89,7 +89,8 @@
       return;
     }
     beats = data[0].beats;
-    Object.assign(track, { name: part.name, program: chosenProgram ?? part.program, bass: part.looksLikeBass });
+    Object.assign(track, { name: part.name, program: part.program, bass: part.looksLikeBass });
+    applyInstrument();
     notes = part.events.map(([ms, dur, pitch, vel]) => ({ ms, dur, endMs: ms + dur, pitch, vel, start: ms / 1000 + offsetS, end: (ms + Math.max(dur, 30)) / 1000 + offsetS, gone: false, joined: null }));
     history = [];
     analyzeBars();
@@ -116,31 +117,52 @@
   }
 
   /* Con qué instrumento suenan las notas: el más parecido al de la canción ayuda a comparar de oído.
-     Números de programa General MIDI; la elección se recuerda por tipo de pista. */
+     program/bank: sonido del banco MuseScore General; controls: controladores MIDI que le cambian el color
+     (74 brillo, 75 caída, 72 relajación; 64 es lo normal). La elección se recuerda por tipo de pista. */
   const INSTRUMENTS = {
-    bass: [["Bajo eléctrico", 33], ["Bajo con púa", 34], ["Bajo sin trastes", 35], ["Contrabajo", 32], ["Cello", 42]],
-    guitar: [["Guitarra acústica", 25], ["Guitarra clásica (nylon)", 24], ["Guitarra eléctrica limpia", 27],
-             ["Guitarra eléctrica con overdrive", 29], ["Guitarra eléctrica distorsionada", 30]],
+    bass: [
+      { id: "bass-finger", label: "Bajo eléctrico", program: 33 },
+      { id: "bass-pick", label: "Bajo con púa", program: 34 },
+      { id: "bass-fretless", label: "Bajo sin trastes", program: 35 },
+      { id: "bass-acoustic", label: "Bajo acústico", program: 32 },
+      // El banco no trae ukelele bajo: es el bajo acústico más opaco y con menos sustain, como suenan las cuerdas de goma
+      { id: "bass-uke", label: "Ukelele bajo", program: 32, controls: { 74: 22, 75: 40, 72: 34 } },
+      { id: "upright-pizz", label: "Contrabajo (pizzicato)", program: 45, bank: 50 },
+      { id: "upright-bow", label: "Contrabajo con arco", program: 43 },
+      { id: "cello", label: "Cello", program: 42 },
+    ],
+    guitar: [
+      { id: "gtr-steel", label: "Guitarra acústica", program: 25 },
+      { id: "gtr-nylon", label: "Guitarra clásica (nylon)", program: 24 },
+      { id: "gtr-clean", label: "Guitarra eléctrica limpia", program: 27 },
+      { id: "gtr-overdrive", label: "Guitarra eléctrica con overdrive", program: 29 },
+      { id: "gtr-dist", label: "Guitarra eléctrica distorsionada", program: 30 },
+    ],
   };
-  let chosenProgram = null;
+  let chosen = null;
   const instrumentKind = () => (part.looksLikeBass || /baj|bass/i.test(part.name) ? "bass" : "guitar");
 
   function fillInstruments() {
     const kind = instrumentKind();
     const list = INSTRUMENTS[kind];
-    $("instrument").replaceChildren(...list.map(([label, program]) => new Option(label, program)));
-    const saved = Number(localStorage.getItem("editorInstrument-" + kind));
-    const fromMidi = list.find(([, p]) => p === part.program);
-    const pick = list.find(([, p]) => p === saved) || fromMidi || list[0];
-    $("instrument").value = pick[1];
-    setInstrument(pick[1]);
+    $("instrument").replaceChildren(...list.map(i => new Option(i.label, i.id)));
+    const saved = localStorage.getItem("editorInstrument-" + kind);
+    // Las versiones anteriores guardaban el número de programa
+    const pick = list.find(i => i.id === saved) || list.find(i => String(i.program) === saved && !i.bank && !i.controls)
+      || list.find(i => i.program === part.program && !i.bank && !i.controls) || list[0];
+    $("instrument").value = pick.id;
+    setInstrument(pick.id);
   }
 
-  function setInstrument(program) {
-    chosenProgram = Number(program);
-    track.program = chosenProgram;
-    if (ctx) window.Sampler.setTracks([track]);   // vuelve a asignar el programa al canal
+  function setInstrument(id) {
+    chosen = INSTRUMENTS[instrumentKind()].find(i => i.id === id) || chosen;
+    applyInstrument();
+    if (ctx) window.Sampler.setTracks([track]);   // vuelve a asignar el sonido al canal
   }
+
+  const applyInstrument = () => {
+    if (chosen) Object.assign(track, { program: chosen.program, bank: chosen.bank ?? 0, controls: chosen.controls || null });
+  };
 
   /* ---------- Sonido ---------- */
   async function ensureAudio() {

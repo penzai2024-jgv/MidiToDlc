@@ -8,6 +8,7 @@ window.Sampler = (() => {
   const VOLUME_ON = 100;
   const OUTPUT_GAIN = 2;   // parejo con el sintetizador sencillo y con el audio de la canción
   const ACOUSTIC_PIANO = 0, STEEL_GUITAR = 25, ELECTRIC_BASS = 33;
+  const BANK_SELECT_CC = 0, TONE_CCS = [72, 74, 75], TONE_NORMAL = 64;
 
   let synth = null;
   let loading = null;
@@ -31,7 +32,12 @@ window.Sampler = (() => {
       for (let g = 0; g < GROUPS; g++) {
         const real = channel + g * CHANNELS;
         synth.midiChannels[real].setDrums(track.drum);
-        if (!track.drum) synth.programChange(real, programOf(track));
+        if (!track.drum) {
+          synth.controllerChange(real, BANK_SELECT_CC, track.bank || 0);
+          synth.programChange(real, programOf(track));
+          // Color del sonido (brillo, caída, relajación): lo normal salvo que la pista pida otro
+          TONE_CCS.forEach(cc => synth.controllerChange(real, cc, track.controls?.[cc] ?? TONE_NORMAL));
+        }
       }
     });
   }
