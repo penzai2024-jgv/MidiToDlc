@@ -24,9 +24,16 @@ let private parsePart (partId: string) =
         | _ -> None
     | _ -> None
 
-/// Cambia esa pista: quita las notas pedidas (inicio en ms, tono) y alarga otras hasta un final en ms
-/// (inicio, tono, final), que es como quedan unidas las notas de un sostenido. Devuelve (quitadas, alargadas).
-let editNotes (path: string) (partId: string) (removals: (float * int) list) (lengthens: (float * int * float) list) =
+/// Cambia esa pista: quita las notas pedidas (inicio en ms, tono), alarga otras hasta un final en ms
+/// (inicio, tono, final), que es como quedan unidas las notas de un sostenido, y cambia el tono de otras
+/// (inicio, tono, tono nuevo). Devuelve (quitadas, alargadas, retonadas).
+let editNotes
+    (path: string)
+    (partId: string)
+    (removals: (float * int) list)
+    (lengthens: (float * int * float) list)
+    (retunes: (float * int * int) list)
+    =
     match parsePart partId with
     | None -> failwith "No reconozco esa pista del MIDI."
     | Some(trackIndex, channel) ->
@@ -43,15 +50,16 @@ let editNotes (path: string) (partId: string) (removals: (float * int) list) (le
             |> Seq.toList
         // Cada pedido toca una sola nota (la más cercana en tiempo): si hay dos iguales encimadas, la otra queda
         let used = Collections.Generic.HashSet<Note>(HashIdentity.Reference)
-        let find (startMs: float) (pitch: int) =
+        let chosen = Collections.Generic.HashSet<Note>(HashIdentity.Reference)
+        let findAmong (skip: Note -> bool) (startMs: float) (pitch: int) =
             candidates
             |> List.filter (fun n ->
-                not (used.Contains n)
+                not (skip n)
                 && int (SevenBitNumber.op_Implicit n.NoteNumber : byte) = pitch
                 && abs (ms n.Time - startMs) <= TimeToleranceMs)
             |> List.sortBy (fun n -> abs (ms n.Time - startMs))
             |> List.tryHead
-        let chosen = Collections.Generic.HashSet<Note>(HashIdentity.Reference)
+        let find = findAmong used.Contains
         for startMs, pitch in removals do
             find startMs pitch |> Option.iter (fun n -> used.Add n |> ignore; chosen.Add n |> ignore)
         let mutable lengthened = 0
@@ -64,16 +72,26 @@ let editNotes (path: string) (partId: string) (removals: (float * int) list) (le
                     n.Length <- endTicks - n.Time
                     lengthened <- lengthened + 1
             | None -> ()
-        if chosen.Count > 0 || lengthened > 0 then
+        // Una nota alargada también puede cambiar de tono: aquí solo se saltan las que se quitan
+        let retuned = Collections.Generic.HashSet<Note>(HashIdentity.Reference)
+        for startMs, pitch, newPitch in retunes do
+            if newPitch >= 0 && newPitch <= 127 then
+                match findAmong (fun n -> chosen.Contains n || retuned.Contains n) startMs pitch with
+                | Some n ->
+                    n.NoteNumber <- SevenBitNumber(byte newPitch)
+                    retuned.Add n |> ignore
+                | None -> ()
+        if chosen.Count > 0 || lengthened > 0 || retuned.Count > 0 then
             manager.Objects.Remove(chosen)
             manager.SaveChanges()
             if not (hasBackup path) then File.Copy(path, backupOf path)
             midi.Write(path, true)
-        chosen.Count, lengthened
+        chosen.Count, lengthened, retuned.Count
 
 /// Quita de esa pista las notas pedidas: (inicio en ms, tono). Devuelve cuántas quitó.
 let removeNotes (path: string) (partId: string) (targets: (float * int) list) =
-    editNotes path partId targets [] |> fst
+    let removed, _, _ = editNotes path partId targets [] []
+    removed
 
 /// Vuelve al MIDI como estaba antes de los cambios a mano
 let restore (path: string) =

@@ -19,7 +19,7 @@
   const MAX_IMAGE_W = 32000;      // ancho máximo de un canvas
   const MIN_ZOOM = 20, MAX_ZOOM = 1200;   // píxeles por segundo
   const css = getComputedStyle(document.documentElement);
-  const C = Object.fromEntries(["ground", "panel", "panel-2", "line", "line-strong", "ink", "ink-2", "ink-3", "go", "bad", "note", "ok"]
+  const C = Object.fromEntries(["ground", "panel", "panel-2", "line", "line-strong", "ink", "ink-2", "ink-3", "go", "bad", "note", "ok", "warn"]
     .map(n => [n, css.getPropertyValue("--" + n).trim()]));
 
   let song = null, part = null, offsetS = 0, beats = [];
@@ -43,7 +43,8 @@
   const fmt = (s) => { const t = Math.round(Math.max(0, s) * 10) / 10; return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`; };
   const marked = () => notes.filter(n => n.gone && n.joined == null).length;
   const joinedCount = () => notes.filter(n => n.joined != null).length;
-  const changes = () => marked() + joinedCount();
+  const retunedCount = () => notes.filter(n => visible(n) && !n.gone && n.pitch !== n.origPitch).length;
+  const changes = () => marked() + joinedCount() + retunedCount();
   const visible = (n) => n.joined == null;
 
   /* ---------- Carga ---------- */
@@ -91,9 +92,10 @@
     beats = data[0].beats;
     Object.assign(track, { name: part.name, program: part.program, bass: part.looksLikeBass });
     applyInstrument();
-    notes = part.events.map(([ms, dur, pitch, vel]) => ({ ms, dur, endMs: ms + dur, pitch, vel, start: ms / 1000 + offsetS, end: (ms + Math.max(dur, 30)) / 1000 + offsetS, gone: false, joined: null }));
+    notes = part.events.map(([ms, dur, pitch, vel]) => ({ ms, dur, endMs: ms + dur, pitch, vel, start: ms / 1000 + offsetS, end: (ms + Math.max(dur, 30)) / 1000 + offsetS, gone: false, joined: null, origPitch: pitch }));
     history = [];
     analyzeBars();
+    if (heat) review();
     lowPitch = Math.max(0, part.minPitch - 2);
     highPitch = Math.min(127, part.maxPitch + 2);
     duration = Math.max(1, ...notes.map(n => n.end)) + 2;
@@ -419,6 +421,7 @@
       const loaded = await heatCache.get(src);
       if (heatSrc !== src) return;
       heat = loaded; heatImg = null; heatMsg = "";
+      review();
     } catch (e) {
       heatCache.delete(src);
       if (heatSrc === src) { heat = null; heatMsg = `No se pudo calcular la imagen de calor: ${e.message}`; }
@@ -545,6 +548,16 @@
           n.joins.forEach(t => { const x = xOf(t); if (x > b.x + 2 && x < b.x + b.w - 2) g.fillRect(Math.round(x), b.y + 2, 1, b.h - 4); });
         }
       }
+      // Revisión: borde naranja si no se oye o parece otra; en ese caso, la nota que suena va punteada en su fila
+      if (!n.gone && (n.verdict === "quiet" || n.verdict === "other")) {
+        g.strokeStyle = C.warn; g.lineWidth = 2;
+        g.strokeRect(b.x - .5, b.y - .5, b.w + 1, b.h + 1);
+        if (n.verdict === "other") {
+          g.lineWidth = 1.5; g.setLineDash([3, 3]);
+          g.strokeRect(b.x + .75, yOf(n.suggest, h) + 1.75, b.w - 1.5, b.h - 1.5);
+          g.setLineDash([]);
+        }
+      }
       if (i === hover) { g.strokeStyle = C.ink; g.lineWidth = 1.5; g.strokeRect(b.x - 1, b.y - 1, b.w + 2, b.h + 2); }
     });
     // Teclas con el nombre de la nota
@@ -584,6 +597,89 @@
     $("time").textContent = fmt(pos);
   }
 
+  /* ---------- Revisión: cada nota contra lo que suena en la pista ---------- */
+  // La imagen de calor va de 0 a 255 para 60 dB por debajo de lo más fuerte de la pista.
+  // Umbrales medidos con el bajo de Presencia: 33 de 690 notas no se oían y unas 12 eran otro tono.
+  const HEAT_UNITS_PER_DB = 255 / 60;
+  const QUIET_DB = 24;        // más bajo que esto (y su octava también): la nota no suena en la pista
+  const OTHER_DB = 9;         // otro tono más fuerte por esto: la nota es otra
+  const OCTAVE_DOWN_DB = 6;   // la octava de abajo más fuerte: se transcribió el armónico
+  const OCTAVE_UP = 12;       // en el bajo la octava de arriba (armónico) suele sonar más que la nota: no cuenta
+  let reviewed = false;
+
+  /* Nivel medio de cada semitono mientras dura la nota (sin el primer instante, que es el golpe) */
+  function levelsDuring(n) {
+    const c0 = Math.floor(n.start / heat.hop) + 1, c1 = Math.min(heat.cols, Math.max(c0 + 1, Math.floor(n.end / heat.hop)));
+    if (c1 <= c0) return null;
+    const sum = new Float32Array(heat.rows);
+    for (let c = c0; c < c1; c++) for (let r = 0; r < heat.rows; r++) sum[r] += heat.data[c * heat.rows + r];
+    return sum.map(v => v / (c1 - c0));
+  }
+
+  function review() {
+    notes.forEach(n => { n.verdict = null; n.suggest = null; });
+    // Contra la canción completa no sirve: ahí suenan todos los instrumentos
+    reviewed = !!heat && heatSrc !== "audio";
+    if (!reviewed) { showReview(); return; }
+    const monophonic = instrumentKind() === "bass", quiet = 255 - QUIET_DB * HEAT_UNITS_PER_DB;
+    notes.forEach(n => {
+      if (!visible(n) || n.gone) return;
+      const lv = levelsDuring(n), r = n.pitch - heat.low;
+      if (!lv || r < 0 || r >= heat.rows) return;
+      const up = r + OCTAVE_UP < heat.rows ? lv[r + OCTAVE_UP] : 0;
+      if (lv[r] < quiet && up < quiet) { n.verdict = "quiet"; return; }
+      n.verdict = "ok";
+      if (!monophonic) return;   // en un acorde de guitarra suenan varios tonos a la vez: no se busca "otra nota"
+      let best = r;
+      for (let k = Math.max(0, r - 12); k <= Math.min(heat.rows - 1, r + 12); k++) if (lv[k] > lv[best]) best = k;
+      const d = best - r, gap = (lv[best] - lv[r]) / HEAT_UNITS_PER_DB;
+      if (d !== 0 && d !== OCTAVE_UP && gap > (d === -12 ? OCTAVE_DOWN_DB : OTHER_DB)) { n.verdict = "other"; n.suggest = n.pitch + d; }
+    });
+    showReview();
+  }
+
+  function showReview() {
+    const quiet = notes.filter(n => n.verdict === "quiet").length, other = notes.filter(n => n.verdict === "other").length;
+    $("reviewBox").hidden = !reviewed;
+    $("review").textContent = !quiet && !other ? "Revisión: todas las notas suenan en la pista."
+      : "Revisión: " + [quiet ? `${quiet} no se ${quiet === 1 ? "oye" : "oyen"}` : "", other ? `${other} ${other === 1 ? "parece" : "parecen"} otra nota` : ""].filter(Boolean).join(" · ");
+    $("dropQuiet").hidden = !quiet; $("dropQuiet").textContent = `Borrar las que no se oyen (${quiet})`;
+    $("fixPitch").hidden = !other; $("fixPitch").textContent = `Corregir el tono (${other})`;
+  }
+
+  /* Todas las dudosas de una vez, en un solo paso para deshacer */
+  function batch(kind) {
+    const group = [];
+    notes.forEach((n, i) => {
+      if (kind === "gone" && n.verdict === "quiet") group.push({ kind: "gone", i });
+      if (kind === "pitch" && n.verdict === "other") group.push({ kind: "pitch", i, from: n.pitch, to: n.suggest });
+    });
+    if (!group.length) return;
+    group.forEach(apply);
+    history.push(group);
+    review(); updateButtons(); draw();
+    status(kind === "gone"
+      ? `Marcadas para borrar ${group.length} notas que no se oyen en la pista. Escúchalas antes de guardar; Deshacer las devuelve.`
+      : `Se cambió el tono de ${group.length} notas al que suena en la pista. Escúchalas antes de guardar; Deshacer las devuelve.`, "good");
+  }
+
+  function verdictText(n) {
+    if (n.gone) return "";
+    if (n.verdict === "quiet") return " · no se oye en la pista";
+    if (n.verdict === "other") return ` · en la pista suena ${noteName(n.suggest)} (Alt+clic para cambiarla)`;
+    return n.pitch !== n.origPitch ? ` · era ${noteName(n.origPitch)}` : "";
+  }
+
+  function retuneOne(i) {
+    const n = notes[i];
+    if (n.suggest == null) return;
+    const change = { kind: "pitch", i, from: n.pitch, to: n.suggest };
+    apply(change);
+    history.push([change]);
+    review(); updateButtons(); draw();
+    status(`${noteName(change.from)} en ${fmt(n.start)} ahora es ${noteName(change.to)}, el tono que suena en la pista.`, "good");
+  }
+
   /* ---------- Edición ---------- */
   function noteAt(x, y) {
     const h = $("roll").clientHeight;
@@ -612,6 +708,13 @@
   function apply(change) {
     const n = notes[change.i];
     if (change.kind === "gone") { n.gone = !n.gone; return; }
+    if (change.kind === "pitch") {
+      n.pitch = change.to;
+      // Que la fila del tono nuevo esté en la vista
+      if (n.pitch < lowPitch) lowPitch = Math.max(0, n.pitch - 1);
+      if (n.pitch > highPitch) highPitch = Math.min(127, n.pitch + 1);
+      return;
+    }
     const tail = notes[change.tail];
     tail.joined = change.i;
     n.end = Math.max(n.end, tail.end); n.endMs = Math.max(n.endMs, tail.endMs);
@@ -621,6 +724,7 @@
   function revert(change) {
     const n = notes[change.i];
     if (change.kind === "gone") { n.gone = !n.gone; return; }
+    if (change.kind === "pitch") { n.pitch = change.from; return; }
     notes[change.tail].joined = null;
     Object.assign(n, change.before);
   }
@@ -647,6 +751,7 @@
       return;
     }
     history.push(group);
+    review();
     const n = notes[i], others = group.length - 1;
     const where = others ? ` También en ${others} ${others === 1 ? "compás igual" : "compases iguales"}.` : "";
     status(kind === "join"
@@ -660,15 +765,16 @@
     const group = history.pop();
     if (!group) return;
     [...group].reverse().forEach(revert);
+    review();
     status(`Deshecho${group.length > 1 ? ` (${group.length} cambios)` : ""}.`);
     updateButtons();
     draw();
   }
 
   function updateButtons() {
-    const gone = marked(), joined = joinedCount();
-    $("save").disabled = gone + joined === 0;
-    const parts = [gone ? `borrar ${gone}` : "", joined ? `unir ${joined}` : ""].filter(Boolean).join(", ");
+    const gone = marked(), joined = joinedCount(), retuned = retunedCount();
+    $("save").disabled = gone + joined + retuned === 0;
+    const parts = [gone ? `borrar ${gone}` : "", joined ? `unir ${joined}` : "", retuned ? `cambiar tono ${retuned}` : ""].filter(Boolean).join(", ");
     $("save").textContent = parts ? `Guardar cambios (${parts})` : "Guardar cambios";
     $("undo").disabled = history.length === 0;
   }
@@ -690,33 +796,48 @@
     const removals = notes.filter(n => n.gone || !visible(n));
     const lengthen = notes.filter(n => visible(n) && !n.gone && n.joins);
     const gone = removals.filter(n => visible(n));
-    if (!removals.length && !lengthen.length) return;
+    const retune = notes.filter(n => visible(n) && !n.gone && n.pitch !== n.origPitch);
+    if (!removals.length && !lengthen.length && !retune.length) return true;
     pause();
     $("save").disabled = true;
     status("Guardando…");
     try {
       const res = await fetch(`/api/songs/${songId}/midi/${midiIndex}/remove`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ part: partId, notes: removals.map(n => [n.ms, n.pitch]), lengthen: lengthen.map(n => [n.ms, n.pitch, n.endMs]) }),
+        body: JSON.stringify({ part: partId, notes: removals.map(n => [n.ms, n.origPitch]), lengthen: lengthen.map(n => [n.ms, n.origPitch, n.endMs]),
+          retune: retune.map(n => [n.ms, n.origPitch, n.pitch]) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "No se pudo guardar.");
       announce();
       await loadNotes();
-      if (!part) return;   // ya no quedan notas en la pista: loadNotes lo avisó
+      if (!part) return true;   // ya no quedan notas en la pista: loadNotes lo avisó
       $("restore").hidden = !data.edited;
       const done = [];
       if (gone.length) done.push(`${gone.length === 1 ? "se borró 1 nota" : `se borraron ${gone.length} notas`}`);
       if (lengthen.length) done.push(`${lengthen.length === 1 ? "quedó 1 nota sostenida" : `quedaron ${lengthen.length} notas sostenidas`}`);
-      const expected = removals.length + lengthen.length, got = data.removed + data.lengthened;
+      if (retune.length) done.push(`${retune.length === 1 ? "1 nota cambió de tono" : `${retune.length} notas cambiaron de tono`}`);
+      const expected = removals.length + lengthen.length + retune.length, got = data.removed + data.lengthened + (data.retuned || 0);
       status(got === expected
-        ? `Listo: ${done.join(" y ")}. La canción abierta en la app se actualiza sola (si está sonando, al detenerla).`
+        ? `Listo: ${done.join(" y ")}. Ya quedó guardado en la canción: no hace falta «Guardar canción» en la app, que se actualiza sola (si está sonando, al detenerla).`
         : `Se guardaron ${got} de ${expected} cambios: las demás notas ya no estaban en el MIDI.`, got === expected ? "good" : "warn");
       draw();
+      return true;
     } catch (e) {
       status(e.message, "warn");
       updateButtons();
+      return false;
     }
+  }
+
+  /* Guarda lo que haya y cierra la pestaña: se vuelve a la app, que ya tiene el MIDI editado */
+  async function saveAndClose() {
+    if (changes() && !(await save())) return;
+    pause();
+    window.opener?.focus();
+    window.close();
+    // Si el navegador no deja cerrarla (no la abrió la app), al menos se avisa
+    setTimeout(() => status("Guardado. Ya puedes cerrar esta pestaña.", "good"), 300);
   }
 
   async function restore() {
@@ -749,7 +870,7 @@
     const n = notes[i], label = i >= 0 ? barLabel[n.bar] : null;
     hoverBars = label ? barLabel.map((l, b) => (l === label ? b : -1)).filter(b => b >= 0) : null;
     canvas.title = i >= 0
-      ? `${noteName(n.pitch)} · ${fmt(n.start)} · compás ${n.bar + 1}${label ? ` (${label}: se repite en ${hoverBars.length - 1} más)` : ""}${n.gone ? " · marcada para borrar" : ""}`
+      ? `${noteName(n.pitch)} · ${fmt(n.start)} · compás ${n.bar + 1}${label ? ` (${label}: se repite en ${hoverBars.length - 1} más)` : ""}${n.gone ? " · marcada para borrar" : ""}${verdictText(n)}`
       : "";
     draw();
   });
@@ -757,7 +878,8 @@
   canvas.addEventListener("click", (e) => {
     const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     const i = noteAt(x, y);
-    if (i >= 0) act(i, e.shiftKey || mode === "join" ? "join" : "gone");
+    if (i >= 0 && e.altKey && notes[i].suggest != null) retuneOne(i);
+    else if (i >= 0) act(i, e.shiftKey || mode === "join" ? "join" : "gone");
     else if (x > KEYS_W) seek(viewStart + (x - KEYS_W) / zoom);
   });
   canvas.addEventListener("wheel", (e) => {
@@ -773,6 +895,7 @@
   $("zoomOut").addEventListener("click", () => setZoom(zoom / 1.5));
   $("undo").addEventListener("click", undo);
   $("save").addEventListener("click", save);
+  $("saveClose").addEventListener("click", saveAndClose);
   $("restore").addEventListener("click", restore);
   $("stemVol").addEventListener("input", applyVolumes);
   $("midiVol").addEventListener("input", applyVolumes);
@@ -782,6 +905,8 @@
   window.addEventListener("storage", (ev) => { if (ev.key === "previewPlaying") pause(); });
   $("stem").addEventListener("change", () => { loadHeat(); if (playing) { pause(); play(); } });
   $("modeDelete").addEventListener("click", () => setMode("delete"));
+  $("dropQuiet").addEventListener("click", () => batch("gone"));
+  $("fixPitch").addEventListener("click", () => batch("pitch"));
   $("modeJoin").addEventListener("click", () => setMode("join"));
   $("heat").addEventListener("click", () => {
     heatOn = !heatOn;

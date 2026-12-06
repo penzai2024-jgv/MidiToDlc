@@ -102,11 +102,15 @@ let tryFind (id: string) =
 let private midiDir (id: string) = Path.Combine(root, id, "midi")
 let private assetDir (id: string) (kind: string) = Path.Combine(root, id, kind)
 
+/// La huella de una canción: el contenido de sus MIDI, en orden.
+let private fingerprintOf (paths: string list) =
+    use hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256)
+    for path in paths do hash.AppendData(File.ReadAllBytes path)
+    Convert.ToHexString(hash.GetHashAndReset())
+
 /// Los MIDI identifican la canción: si ya se cargaron antes, se devuelve la que está guardada, con sus ajustes.
 let register (midis: (string * string) list) =
-    use hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256)
-    for path, _ in midis do hash.AppendData(File.ReadAllBytes path)
-    let fingerprint = Convert.ToHexString(hash.GetHashAndReset())
+    let fingerprint = fingerprintOf (midis |> List.map fst)
 
     use connection = connect ()
     match query connection "WHERE fingerprint = $f" [ "$f", box fingerprint ] with
@@ -136,6 +140,29 @@ let midiPath (song: Song) (index: int) =
         Some(Path.Combine(midiDir song.Id, $"%d{index}_%s{song.MidiNames[index]}"))
     else
         None
+
+/// Después de editar un MIDI en el editor de notas, la canción se sigue reconociendo por el MIDI nuevo.
+/// Sin esto, al abrirla la app la tomaba por una canción distinta (y sin audio).
+let refreshFingerprint (song: Song) =
+    let paths = [ 0 .. song.MidiNames.Length - 1 ] |> List.choose (midiPath song)
+    if paths |> List.forall File.Exists then
+        let fingerprint = fingerprintOf paths
+        use connection = connect ()
+        try
+            use update =
+                run connection "UPDATE songs SET fingerprint = $f WHERE id = $id" [ "$f", box fingerprint; "$id", box song.Id ]
+            update.ExecuteNonQuery() |> ignore
+        with :? SqliteException ->
+            ()   // otra canción ya tiene exactamente ese MIDI: queda la huella anterior
+
+/// Las canciones editadas antes de que existiera refreshFingerprint (las que tienen copia ".original")
+let refreshEditedFingerprints () =
+    for song in list () do
+        let edited =
+            [ 0 .. song.MidiNames.Length - 1 ]
+            |> List.choose (midiPath song)
+            |> List.exists (fun path -> File.Exists(path + ".original"))
+        if edited then refreshFingerprint song
 
 let private assetName (song: Song) (kind: string) =
     if kind = "audio" then song.AudioName else song.ArtName

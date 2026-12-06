@@ -510,10 +510,23 @@ let private removeMidiNotes (ctx: HttpContext) : Task<IResult> =
                     | true, list ->
                         [ for n in list.EnumerateArray() -> n[0].GetDouble(), n[1].GetInt32(), n[2].GetDouble() ]
                     | _ -> []
-                if notes.IsEmpty && lengthen.IsEmpty then return Results.BadRequest {| error = "No hay cambios para guardar." |}
+                // Notas con otro tono: (inicio, tono que tiene, tono nuevo)
+                let retune =
+                    match root.TryGetProperty("retune") with
+                    | true, list ->
+                        [ for n in list.EnumerateArray() -> n[0].GetDouble(), n[1].GetInt32(), n[2].GetInt32() ]
+                    | _ -> []
+                if notes.IsEmpty && lengthen.IsEmpty && retune.IsEmpty then
+                    return Results.BadRequest {| error = "No hay cambios para guardar." |}
                 else
-                    let removed, lengthened = MidiEdit.editNotes path part notes lengthen
-                    return Results.Ok {| removed = removed; lengthened = lengthened; edited = MidiEdit.hasBackup path |}
+                    let removed, lengthened, retuned = MidiEdit.editNotes path part notes lengthen retune
+                    routeSong ctx |> Option.iter Library.refreshFingerprint
+                    return
+                        Results.Ok
+                            {| removed = removed
+                               lengthened = lengthened
+                               retuned = retuned
+                               edited = MidiEdit.hasBackup path |}
             with e ->
                 return Results.BadRequest {| error = String.Join(" ", errorMessages e |> List.distinct) |}
     }
@@ -521,7 +534,10 @@ let private removeMidiNotes (ctx: HttpContext) : Task<IResult> =
 let private restoreMidi (ctx: HttpContext) : IResult =
     match routeMidi ctx with
     | None -> Results.NotFound()
-    | Some path -> Results.Ok {| restored = MidiEdit.restore path |}
+    | Some path ->
+        let restored = MidiEdit.restore path
+        routeSong ctx |> Option.iter Library.refreshFingerprint
+        Results.Ok {| restored = restored |}
 
 let private songAsset (ctx: HttpContext) : IResult =
     let kind = string ctx.Request.RouteValues["kind"]
@@ -948,6 +964,8 @@ let run (port: int) (openBrowser: bool) =
     printfn "MidiToDlc ya estaba abierto: se abre la página %s." url
     if openBrowser then openInBrowser url
   else
+    // Canciones editadas con versiones anteriores: que se sigan reconociendo por su MIDI editado
+    (try Library.refreshEditedFingerprints () with e -> printfn "No se pudieron revisar las canciones editadas: %s" e.Message)
     let builder = WebApplication.CreateBuilder(WebApplicationOptions(ContentRootPath = AppContext.BaseDirectory))
     builder.Logging.SetMinimumLevel(LogLevel.Warning) |> ignore
     let lanPort = port + 1
