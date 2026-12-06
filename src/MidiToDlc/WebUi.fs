@@ -214,7 +214,67 @@ let private buildHandler (ctx: HttpContext) : Task<IResult> =
                 return Results.Ok {| ok = false; error = String.Join("\n", errorMessages e |> List.distinct) |}
     }
 
-/// Separa guitarra y bajo del audio y genera su MIDI. Guarda todo en Documentos\Rocksmith CDLC\<audio>_auto.
+/// Carpeta donde queda todo lo que sale de un audio: Documentos\Rocksmith CDLC\<audio>_auto
+let private autoDirOf (fileName: string) =
+    let name = Text.RegularExpressions.Regex.Replace(Path.GetFileNameWithoutExtension(fileName), @"[^\w\-]+", "_")
+    Path.Combine(outputRoot, name + "_auto")
+
+let private autoDir (audio: IFormFile) = autoDirOf audio.FileName
+
+let private outputUrl (route: string) (path: string) =
+    route + "?file=" + Uri.EscapeDataString(Path.GetRelativePath(outputRoot, path))
+
+let private stemLabels = Map [ "guitar", "Guitarra"; "bass", "Bajo" ]
+
+/// Primer paso: separa la guitarra y el bajo para escucharlos antes de pasarlos a notas.
+let private separateForMidi (ctx: HttpContext) : Task<IResult> =
+    task {
+        let! form = ctx.Request.ReadFormAsync()
+        match form.Files.GetFile("audio") with
+        | null -> return Results.BadRequest {| error = "Sube primero el audio." |}
+        | audio ->
+            try
+                let audioPath = saveUpload (newJobDir ()) audio
+                let outDir = autoDir audio
+                let! stems = AudioToMidi.separateForMidi audioPath outDir (printfn "%s") |> Async.StartAsTask
+                return
+                    Results.Ok
+                        {| ok = true
+                           folder = outDir
+                           stems = [| for name, path in stems -> {| name = name; label = Map.tryFind name stemLabels |> Option.defaultValue name; url = outputUrl "/api/stem" path |} |] |}
+            with e ->
+                return Results.Ok {| ok = false; error = String.Join("\n", errorMessages e |> List.distinct) |}
+    }
+
+/// Una pista separada para escucharla (solo WAV dentro de la carpeta de salida).
+let private stemOutput (ctx: HttpContext) : IResult =
+    let path = Path.GetFullPath(Path.Combine(outputRoot, string ctx.Request.Query["file"]))
+    if path.StartsWith(Path.GetFullPath(outputRoot) + string Path.DirectorySeparatorChar) && path.EndsWith(".wav") && File.Exists path then
+        Results.File(path, "audio/wav", enableRangeProcessing = true)
+    else
+        Results.NotFound()
+
+/// Qué pista usar para cada instrumento: la subida (Moises, StemKit…), la que separó la app o ninguna.
+/// Sin campos "use…" es el flujo de un solo paso: separa y transcribe todo.
+let private givenStems (form: IFormCollection) (jobDir: string) (outDir: string) =
+    let pick (stem: string) (key: string) =
+        match field form ("use" + key) "", form.Files.GetFile(stem + "File") with
+        // Cada pista en su carpeta: si se llama igual que el audio o que la otra pista, no lo pisa
+        | "file", file when not (isNull file) -> Some(saveUpload (Directory.CreateDirectory(Path.Combine(jobDir, stem)).FullName) file)
+        | "file", _ -> failwith $"Falta la pista de {(stemLabels[stem]).ToLowerInvariant()} que quieres usar."
+        | "separated", _ ->
+            let path = Path.Combine(outDir, stem + ".wav")
+            if File.Exists path then Some path
+            else failwith "Las pistas separadas ya no están: vuelve a pulsar «Separar pistas»."
+        | _ -> None
+    if field form "useGuitar" "" = "" && field form "useBass" "" = "" then Ok AudioToMidi.noStems
+    else
+        let given = { AudioToMidi.Guitar = pick "guitar" "Guitar"; AudioToMidi.Bass = pick "bass" "Bass" }
+        if given.Guitar.IsNone && given.Bass.IsNone then Error "Elige al menos una pista para pasar a notas."
+        else Ok given
+
+/// Genera el MIDI de guitarra y bajo: separándolos del audio o desde las pistas elegidas.
+/// Guarda todo en Documentos\Rocksmith CDLC\<audio>_auto.
 let private audioToMidi (ctx: HttpContext) : Task<IResult> =
     task {
         let! form = ctx.Request.ReadFormAsync()
@@ -223,20 +283,24 @@ let private audioToMidi (ctx: HttpContext) : Task<IResult> =
         | audio ->
             let log = ResizeArray<string>()
             try
-                let audioPath = saveUpload (newJobDir ()) audio
-                let name = Text.RegularExpressions.Regex.Replace(Path.GetFileNameWithoutExtension(audio.FileName), @"[^\w\-]+", "_")
-                let outDir = Path.Combine(outputRoot, name + "_auto")
+                let jobDir = newJobDir ()
+                let audioPath = saveUpload jobDir audio
+                let outDir = autoDir audio
                 let say (m: string) = log.Add m; printfn "%s" m
                 let bpm =
                     match Double.TryParse(field form "bpm" "", Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture) with
                     | true, v when v > 0.0 -> Some v
                     | _ -> None
-                let! result = AudioToMidi.generate audioPath outDir bpm say |> Async.StartAsTask
+                let given =
+                    match givenStems form jobDir outDir with
+                    | Ok given -> given
+                    | Error message -> failwith message
+                let! result = AudioToMidi.generateFrom audioPath outDir bpm given say |> Async.StartAsTask
                 return
                     Results.Ok
                         {| ok = true
                            midiName = Path.GetFileName result.MidiPath
-                           midiUrl = "/api/midi?file=" + Uri.EscapeDataString(Path.GetRelativePath(outputRoot, result.MidiPath))
+                           midiUrl = outputUrl "/api/midi" result.MidiPath
                            folder = outDir
                            guitarNotes = result.GuitarNotes
                            bassNotes = result.BassNotes
@@ -267,7 +331,8 @@ let private detectOffset (ctx: HttpContext) : Task<IResult> =
                            spreadMs = result.SpreadMs
                            steady = result.Steady
                            sections = result.SectionCount
-                           confirmed = result.Confirmed |}
+                           confirmed = result.Confirmed
+                           fromAudio = result.FromAudio |}
             with e ->
                 return Results.Ok {| ok = false; error = String.Join("\n", errorMessages e |> List.distinct) |}
     }
@@ -414,6 +479,43 @@ let private songMidi (ctx: HttpContext) : IResult =
     let index = match Int32.TryParse(string ctx.Request.RouteValues["index"]) with | true, i -> i | _ -> -1
     songFile (routeSong ctx |> Option.bind (fun song -> Library.midiPath song index))
 
+/// El MIDI de la canción que pide la ruta {id}/midi/{index}
+let private routeMidi (ctx: HttpContext) =
+    let index = match Int32.TryParse(string ctx.Request.RouteValues["index"]) with | true, i -> i | _ -> -1
+    routeSong ctx |> Option.bind (fun song -> Library.midiPath song index) |> Option.filter File.Exists
+
+/// Si el MIDI tiene cambios a mano (y se puede volver al original)
+let private midiEditState (ctx: HttpContext) : IResult =
+    match routeMidi ctx with
+    | None -> Results.NotFound()
+    | Some path -> Results.Ok {| edited = MidiEdit.hasBackup path |}
+
+/// Quita notas de una pista: { part: "pista-canal", notes: [[inicio ms, tono], …] }
+let private removeMidiNotes (ctx: HttpContext) : Task<IResult> =
+    task {
+        match routeMidi ctx with
+        | None -> return Results.NotFound()
+        | Some path ->
+            try
+                use! doc = Text.Json.JsonDocument.ParseAsync(ctx.Request.Body)
+                let root = doc.RootElement
+                let part = root.GetProperty("part").GetString()
+                let notes =
+                    [ for n in root.GetProperty("notes").EnumerateArray() ->
+                          n[0].GetDouble(), n[1].GetInt32() ]
+                if notes.IsEmpty then return Results.BadRequest {| error = "No hay notas para quitar." |}
+                else
+                    let removed = MidiEdit.removeNotes path part notes
+                    return Results.Ok {| removed = removed; edited = MidiEdit.hasBackup path |}
+            with e ->
+                return Results.BadRequest {| error = String.Join(" ", errorMessages e |> List.distinct) |}
+    }
+
+let private restoreMidi (ctx: HttpContext) : IResult =
+    match routeMidi ctx with
+    | None -> Results.NotFound()
+    | Some path -> Results.Ok {| restored = MidiEdit.restore path |}
+
 let private songAsset (ctx: HttpContext) : IResult =
     let kind = string ctx.Request.RouteValues["kind"]
     songFile (routeSong ctx |> Option.filter (fun _ -> validAsset kind) |> Option.bind (fun song -> Library.assetPath song kind))
@@ -435,6 +537,40 @@ let private saveStems (ctx: HttpContext) : Task<IResult> =
     }
 
 /// Pistas sacadas del audio que ya tiene la canción (por ejemplo, el del DLC), con Demucs.
+/// Guarda en la canción las pistas que salieron de Demucs: (nombre del modelo, ruta del OGG)
+let private saveSeparated (song: Library.Song) (stems: (string * string) list) =
+    if stems.IsEmpty then failwith "No salió ninguna pista con sonido."
+    // Primero la voz y los instrumentos que se suelen tocar; al final lo demás
+    let order = [ "vocals"; "guitar"; "bass"; "drums"; "piano"; "other" ]
+    let rank (name: string) = match List.tryFindIndex ((=) name) order with Some i -> i | None -> order.Length
+    stems
+    |> List.sortBy (fst >> rank)
+    |> List.map (fun (_, path) -> Path.GetFileName path, (fun (out: Stream) -> use input = File.OpenRead path in input.CopyTo out))
+    |> Library.saveStems song
+
+/// Al crear la canción desde un audio ya separado en «Generarlo desde el audio», se queda con esas pistas
+/// para tocarla con ellas, sin separar otra vez. Si la canción ya tiene pistas, no las toca.
+let private adoptSeparated (ctx: HttpContext) : Task<IResult> =
+    task {
+        let! form = ctx.Request.ReadFormAsync()
+        match routeSong ctx with
+        | None -> return Results.NotFound()
+        | Some song when Library.stemPaths song |> Array.isEmpty |> not -> return Results.Ok {| song = songJson song; adopted = false |}
+        | Some song ->
+            let dir = Path.Combine(autoDirOf (field form "audioName" ""), "stems")
+            let stems =
+                if Directory.Exists dir then
+                    [ for path in Directory.GetFiles(dir, "*.ogg") -> Path.GetFileNameWithoutExtension path, path ]
+                else []
+            if stems.IsEmpty then return Results.Ok {| song = songJson song; adopted = false |}
+            else
+                try
+                    saveSeparated song stems
+                    return Results.Ok {| song = songJson song; adopted = true |}
+                with e ->
+                    return Results.BadRequest {| error = String.Join(" ", errorMessages e |> List.distinct) |}
+    }
+
 let private separateStems (ctx: HttpContext) : Task<IResult> =
     task {
         match routeSong ctx with
@@ -447,16 +583,7 @@ let private separateStems (ctx: HttpContext) : Task<IResult> =
                 try
                     try
                         let! stems = AudioToMidi.separateAll audio dir (printfn "%s") |> Async.StartAsTask
-                        if stems.IsEmpty then failwith "No salió ninguna pista con sonido."
-                        // Primero la voz y los instrumentos que se suelen tocar; al final lo demás
-                        let order = [ "vocals"; "guitar"; "bass"; "drums"; "piano"; "other" ]
-                        let rank (name: string) = match List.tryFindIndex ((=) name) order with Some i -> i | None -> order.Length
-                        let files =
-                            stems
-                            |> List.sortBy (fst >> rank)
-                            |> List.map (fun (_, path) ->
-                                Path.GetFileName path, (fun (out: Stream) -> use input = File.OpenRead path in input.CopyTo out))
-                        Library.saveStems song files
+                        saveSeparated song stems
                         return Results.Ok {| song = songJson song |}
                     with e ->
                         return Results.BadRequest {| error = String.Join(" ", errorMessages e |> List.distinct) |}
@@ -833,6 +960,8 @@ let run (port: int) (openBrowser: bool) =
     app.MapPost("/api/preview", Func<HttpContext, Task<IResult>>(preview)) |> ignore
     app.MapPost("/api/build", Func<HttpContext, Task<IResult>>(buildHandler)) |> ignore
     app.MapPost("/api/audio2midi", Func<HttpContext, Task<IResult>>(audioToMidi)) |> ignore
+    app.MapPost("/api/audio2midi/separate", Func<HttpContext, Task<IResult>>(separateForMidi)) |> ignore
+    app.MapGet("/api/stem", Func<HttpContext, IResult>(stemOutput)) |> ignore
     app.MapPost("/api/desfase", Func<HttpContext, Task<IResult>>(detectOffset)) |> ignore
     app.MapGet("/api/midi", Func<HttpContext, IResult>(midiFile)) |> ignore
     app.MapGet("/api/download", Func<HttpContext, IResult>(download)) |> ignore
@@ -842,8 +971,12 @@ let run (port: int) (openBrowser: bool) =
     app.MapPost("/api/songs/{id}/files/{kind}", Func<HttpContext, Task<IResult>>(saveSongAsset)) |> ignore
     app.MapGet("/api/songs/{id}/files/{kind}", Func<HttpContext, IResult>(songAsset)) |> ignore
     app.MapGet("/api/songs/{id}/midi/{index}", Func<HttpContext, IResult>(songMidi)) |> ignore
+    app.MapGet("/api/songs/{id}/midi/{index}/edit", Func<HttpContext, IResult>(midiEditState)) |> ignore
+    app.MapPost("/api/songs/{id}/midi/{index}/remove", Func<HttpContext, Task<IResult>>(removeMidiNotes)) |> ignore
+    app.MapPost("/api/songs/{id}/midi/{index}/restore", Func<HttpContext, IResult>(restoreMidi)) |> ignore
     app.MapPost("/api/songs/{id}/stems", Func<HttpContext, Task<IResult>>(saveStems)) |> ignore
     app.MapPost("/api/songs/{id}/stems/separate", Func<HttpContext, Task<IResult>>(separateStems)) |> ignore
+    app.MapPost("/api/songs/{id}/stems/adopt", Func<HttpContext, Task<IResult>>(adoptSeparated)) |> ignore
     app.MapGet("/api/songs/{id}/stems/{index}", Func<HttpContext, IResult>(stemFile)) |> ignore
     app.MapDelete("/api/songs/{id}/stems", Func<HttpContext, IResult>(deleteStems)) |> ignore
     app.MapGet("/api/songs/{id}/customsforge", Func<HttpContext, Task<IResult>>(songCustomsForge)) |> ignore

@@ -35,6 +35,17 @@ STEM_SETTINGS = {
 SILENT_RMS = 0.002
 OGG_BLOCK = 32768   # muestras por escritura al guardar en OGG
 
+# Basic Pitch no mira el volumen: en los silencios de una pista separada saca notas del resto que
+# se filtra de otros instrumentos (en Presencia, ~180 notas de bajo con la pista a −40 dB o menos).
+# Una nota queda solo si durante ella la pista suena a menos de GATE_DB de su parte fuerte.
+GATE_DB = 30.0
+# Medido con Presencia: las notas de Basic Pitch quedaban ~27 ms antes que el ataque, en bajo y guitarra
+ONSET_DELAY_S = 0.027
+# desfase.py lo busca para no medir un MIDI que ya está en el tiempo del audio
+FROM_AUDIO_MARK = "MidiToDlc: generado desde el audio"
+GATE_FRAME_S = 0.05
+GATE_LOUD_PERCENTILE = 99   # la "parte fuerte": robusta a un golpe suelto
+
 
 def progress(msg):
     print(f"PROGRESO: {msg}", flush=True)
@@ -48,8 +59,17 @@ def load_audio(path):
     return audio.astype(np.float32)
 
 
-def separate(audio, out_dir, wanted, ext="wav"):
-    """Separa las pistas con Demucs y guarda las pedidas como WAV (u OGG, que ocupa unas 10 veces menos)."""
+def write_ogg(path, data, samplerate):
+    import soundfile as sf
+    # libsndfile se cae si recibe la canción entera de una vez en OGG: se escribe por partes
+    with sf.SoundFile(path, "w", samplerate, data.shape[1], format="OGG", subtype="VORBIS") as f:
+        for i in range(0, len(data), OGG_BLOCK):
+            f.write(data[i:i + OGG_BLOCK])
+
+
+def separate(audio, out_dir, wanted, ext="wav", play_dir=None):
+    """Separa las pistas con Demucs y guarda las pedidas como WAV (u OGG, que ocupa unas 10 veces menos).
+    Con play_dir, además guarda ahí todas las que suenan en OGG, para tocar la canción con ellas."""
     import soundfile as sf
     import torch
     from demucs.apply import apply_model
@@ -71,18 +91,23 @@ def separate(audio, out_dir, wanted, ext="wav"):
     sources = sources * std + mean
 
     paths = {}
+    if play_dir:
+        os.makedirs(play_dir, exist_ok=True)
+        for old in os.listdir(play_dir):   # las de una separación anterior de otro audio
+            os.remove(os.path.join(play_dir, old))
     for name, src in zip(model.sources, sources):
+        data = src.numpy().T
+        # Una pista casi muda (por ejemplo, el piano en una canción sin piano) no sirve de nada
+        silent = float(np.sqrt(np.mean(data ** 2))) < SILENT_RMS
+        if play_dir and not silent:
+            progress(f"Guardando la pista {name} para tocar la canción...")
+            write_ogg(os.path.join(play_dir, f"{name}.ogg"), data, model.samplerate)
         if wanted == "all" or name in wanted:
-            data = src.numpy().T
-            # Una pista casi muda (por ejemplo, el piano en una canción sin piano) no sirve de nada
-            if wanted == "all" and float(np.sqrt(np.mean(data ** 2))) < SILENT_RMS:
+            if wanted == "all" and silent:
                 continue
             path = os.path.join(out_dir, f"{name}.{ext}")
             if ext == "ogg":
-                # libsndfile se cae si recibe la canción entera de una vez en OGG: se escribe por partes
-                with sf.SoundFile(path, "w", model.samplerate, data.shape[1], format="OGG", subtype="VORBIS") as f:
-                    for i in range(0, len(data), OGG_BLOCK):
-                        f.write(data[i:i + OGG_BLOCK])
+                write_ogg(path, data, model.samplerate)
             else:
                 sf.write(path, data, model.samplerate)
             paths[name] = path
@@ -108,8 +133,34 @@ def transcribe(stem, path):
     )
     notes = [(float(s), float(e), int(p), float(a)) for s, e, p, a, *_ in events
              if a >= cfg["min_amp"] and e - s >= cfg["min_len"]]
+    notes = gate_by_level(notes, path)
+    # Basic Pitch marca las notas un poco antes de que se oigan; corrido así, el MIDI va sin desfase
+    notes = [(s + ONSET_DELAY_S, e + ONSET_DELAY_S, p, a) for s, e, p, a in notes]
     notes.sort(key=lambda n: (n[0], n[2]))
     return limit_polyphony(notes, cfg["max_poly"])
+
+
+def gate_by_level(notes, path):
+    """Quita las notas que caen donde la pista casi no suena (lo que se filtró de otros instrumentos)."""
+    import librosa
+    audio, sr = librosa.load(path, sr=22050, mono=True)
+    hop = int(sr * GATE_FRAME_S)
+    if len(audio) < hop:
+        return notes
+    frames = audio[: len(audio) // hop * hop].reshape(-1, hop)
+    level = 20 * np.log10(np.sqrt(np.mean(frames ** 2, axis=1)) + 1e-9)
+    floor = np.percentile(level, GATE_LOUD_PERCENTILE) - GATE_DB
+
+    def sounds(start, end):
+        a = int(start / GATE_FRAME_S)
+        b = max(a + 1, int(np.ceil(end / GATE_FRAME_S)))
+        span = level[a:b]
+        return span.size > 0 and span.max() >= floor
+
+    kept = [n for n in notes if sounds(n[0], n[1])]
+    if len(kept) < len(notes):
+        progress(f"Se quitaron {len(notes) - len(kept)} notas que caían en silencios de la pista.")
+    return kept
 
 
 def limit_polyphony(notes, max_poly, window=0.05):
@@ -180,6 +231,7 @@ def write_midi(path, beats, tracks):
     meta = mido.MidiTrack()
     mid.tracks.append(meta)
     meta.append(mido.MetaMessage("track_name", name="Tempo", time=0))
+    meta.append(mido.MetaMessage("text", text=FROM_AUDIO_MARK, time=0))
 
     # Compás: 4/4, con un compás corto al principio para que la primera nota caiga en un tiempo fuerte
     all_starts = [n[0] for notes in tracks.values() for n in notes]
@@ -235,6 +287,10 @@ def main():
     parser.add_argument("--bpm", type=float, default=None, help="tempo aproximado de la canción (opcional)")
     parser.add_argument("--separate-only", action="store_true",
                         help="solo separa todas las pistas (voz, batería, bajo, guitarra, piano, otros) en OGG")
+    parser.add_argument("--separate-first", action="store_true",
+                        help="solo separa las pistas de --stems en WAV, para escucharlas antes de pasarlas a notas")
+    parser.add_argument("--guitar", help="pista de guitarra ya separada: se usa en vez de separar")
+    parser.add_argument("--bass", help="pista de bajo ya separada: se usa en vez de separar")
     args = parser.parse_args()
 
     if args.separate_only:
@@ -250,7 +306,21 @@ def main():
     progress("Leyendo el audio...")
     audio = load_audio(args.audio)
 
-    stems = separate(audio, args.out_dir, wanted)
+    if args.separate_first:
+        stems = separate(audio, args.out_dir, wanted, play_dir=os.path.join(args.out_dir, "stems"))
+        print(json.dumps({"stems": stems}, ensure_ascii=False), flush=True)
+        return
+
+    # Con pistas ya separadas (por esta app o por Moises, StemKit…) no se vuelve a separar:
+    # se transcriben solo esas, y el pulso se sigue sacando de la canción completa
+    given = {s: p for s, p in (("guitar", args.guitar), ("bass", args.bass)) if p}
+    if given:
+        missing = [p for p in given.values() if not os.path.isfile(p)]
+        if missing:
+            raise FileNotFoundError(f"No se encontró la pista {missing[0]}")
+        wanted, stems = list(given), given
+    else:
+        stems = separate(audio, args.out_dir, wanted, play_dir=os.path.join(args.out_dir, "stems"))
 
     tracks = {}
     for stem in wanted:

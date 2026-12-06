@@ -442,6 +442,7 @@ window.Preview = (() => {
 
   async function play() {
     ensureContext();
+    try { localStorage.setItem("previewPlaying", String(Date.now())); } catch {}   // el editor de notas se calla
     el("pvPlay").disabled = true; el("barPlay").disabled = true;
     await ctx.resume();
     await loadInstruments();
@@ -1363,11 +1364,25 @@ window.Preview = (() => {
         const [from, to] = trackWindow();
         seek(from + ((ev.clientX - r.left) / r.width) * (to - from));
       });
+      canvas.title = "Doble clic: abrir esta pista en el editor de notas";
+      canvas.addEventListener("dblclick", () => openEditor(t));
       row.append(info, canvas);
       box.append(row);
       t.canvas = canvas; t.row = row;
     });
     applyTrackGains();
+  }
+
+  /* El editor trabaja sobre el MIDI guardado en la biblioteca: sin canción guardada no hay qué editar */
+  function openEditor(t) {
+    const id = window.Library?.currentId();
+    if (!id) { setMsg("Para editar las notas, la canción tiene que estar en la biblioteca.", "warn"); return; }
+    // En el editor se escucha la pista con sus notas: aquí la canción se detiene para que no suenen las dos
+    pause();
+    const at = position().toFixed(2);
+    // El desfase va en la dirección: el de la pantalla puede no haberse guardado todavía
+    const offset = Number(el("offset").value) || 0;
+    window.open(`editor.html?song=${encodeURIComponent(id)}&midi=${t.file}&part=${encodeURIComponent(t.part)}&t=${at}&offset=${offset}`, "_blank");
   }
 
   function setMidi(files) {
@@ -1679,6 +1694,8 @@ window.Preview = (() => {
   /* ---------- Controles ---------- */
   function init() {
     el("pvPlay").addEventListener("click", () => playing ? (pause(), draw()) : play());
+    // Si el editor de notas (otra pestaña) empieza a tocar, aquí se calla
+    window.addEventListener("storage", (ev) => { if (ev.key === "editorPlaying" && playing) { pause(); draw(); } });
     SEEK_BARS.forEach(([seekId, timeId]) => {
       const seekInput = el(seekId);
       seekInput.addEventListener("input", () => {

@@ -22,7 +22,9 @@ type DetectedOffset =
       SectionCount: int
       /// La armonía y el primer sonido del audio dan lo mismo. Si no, puede ser otra canción
       /// u otra versión, o una intro que el MIDI no tiene.
-      Confirmed: bool }
+      Confirmed: bool
+      /// El MIDI lo generó MidiToDlc desde un audio: ya está en su tiempo y no se midió.
+      FromAudio: bool }
 
 /// Busca la carpeta audio2midi subiendo desde donde está el programa (sirve para app\ y para bin\).
 let private tryFindFolder () =
@@ -102,8 +104,14 @@ let private runScript (scriptName: string) (args: string list) (what: string) (l
         | _ -> return doc
     }
 
-/// Separa guitarra y bajo, los transcribe y devuelve el MIDI generado.
-let generate (audioPath: string) (outDir: string) (bpmHint: float option) (log: string -> unit) : Async<Generated> =
+/// Pistas ya separadas que se pasan a notas sin volver a separar. Con ninguna, se separa el audio.
+type GivenStems = { Guitar: string option; Bass: string option }
+
+let noStems = { Guitar = None; Bass = None }
+
+/// Transcribe las pistas dadas (o separa guitarra y bajo si no hay) y devuelve el MIDI generado.
+/// El pulso siempre sale del audio completo.
+let generateFrom (audioPath: string) (outDir: string) (bpmHint: float option) (given: GivenStems) (log: string -> unit) : Async<Generated> =
     async {
         Directory.CreateDirectory(outDir) |> ignore
 
@@ -111,8 +119,11 @@ let generate (audioPath: string) (outDir: string) (bpmHint: float option) (log: 
             match bpmHint with
             | Some bpm when bpm > 0.0 -> [ "--bpm"; bpm.ToString(Globalization.CultureInfo.InvariantCulture) ]
             | _ -> []
+        let stemArgs =
+            [ match given.Guitar with Some p -> yield! [ "--guitar"; p ] | None -> ()
+              match given.Bass with Some p -> yield! [ "--bass"; p ] | None -> () ]
 
-        use! doc = runScript "audio2midi.py" ([ audioPath; outDir ] @ bpmArgs) "La generación del MIDI" log
+        use! doc = runScript "audio2midi.py" ([ audioPath; outDir ] @ bpmArgs @ stemArgs) "La generación del MIDI" log
         let root = doc.RootElement
         let notes = root.GetProperty("notes")
         let count (name: string) =
@@ -125,6 +136,19 @@ let generate (audioPath: string) (outDir: string) (bpmHint: float option) (log: 
               GuitarNotes = count "guitar"
               BassNotes = count "bass"
               Tempo = root.GetProperty("tempo").GetDouble() }
+    }
+
+/// Separa guitarra y bajo, los transcribe y devuelve el MIDI generado.
+let generate audioPath outDir bpmHint log = generateFrom audioPath outDir bpmHint noStems log
+
+/// Separa solo la guitarra y el bajo (WAV), para escucharlos antes de pasarlos a notas.
+let separateForMidi (audioPath: string) (outDir: string) (log: string -> unit) : Async<(string * string) list> =
+    async {
+        Directory.CreateDirectory(outDir) |> ignore
+        use! doc = runScript "audio2midi.py" [ audioPath; outDir; "--separate-first" ] "La separación de las pistas" log
+        return
+            [ for stem in doc.RootElement.GetProperty("stems").EnumerateObject() do
+                  stem.Name, stem.Value.GetString() ]
     }
 
 /// Separa el audio en todas sus pistas (voz, batería, bajo, guitarra, piano, otros) como OGG.
@@ -148,5 +172,9 @@ let detectOffset (midiPath: string) (audioPath: string) (log: string -> unit) : 
               SpreadMs = root.GetProperty("spreadMs").GetDouble()
               Steady = root.GetProperty("steady").GetBoolean()
               SectionCount = root.GetProperty("sectionCount").GetInt32()
-              Confirmed = root.GetProperty("agrees").GetBoolean() }
+              Confirmed = root.GetProperty("agrees").GetBoolean()
+              FromAudio =
+                match root.TryGetProperty("fromAudio") with
+                | true, v -> v.GetBoolean()
+                | _ -> false }
     }

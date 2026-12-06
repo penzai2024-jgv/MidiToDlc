@@ -118,6 +118,17 @@
   .gen-row input { flex: 0 0 104px; }
   .gen-msg { font-size: 13px; margin-top: 8px; min-height: 0; color: var(--warn); }
   .gen-msg:empty { display: none; }
+  .gen-link { align-self: flex-start; margin-top: 10px; padding: 4px 0; border: 0; background: none; color: var(--ink-2);
+    font: 13px var(--ui); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .gen-link:hover { color: var(--ink); }
+  .gen-stems { display: grid; gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+  .gen-stems[hidden] { display: none; }
+  .gen-stem { display: grid; grid-template-columns: 72px 1fr; gap: 6px 10px; align-items: center; }
+  .gen-stem .gs-name { font: 600 13px var(--ui); color: var(--ink); }
+  .gen-stem audio { grid-column: 1 / -1; grid-row: 2; width: 100%; height: 36px; }
+  .gen-stem audio[hidden] { display: none; }
+  .gen-stem select { height: 32px; min-width: 0; }
+  .gen .gen-stems .gs-hint { margin: 0; font-size: 12px; color: var(--ink-3); }
 
   .sync { display: grid; grid-template-columns: 170px auto 1fr; gap: 16px; align-items: end;
     margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
@@ -783,10 +794,35 @@
         <div class="or" aria-hidden="true">o</div>
         <div class="gen">
           <h3>Generarlo desde el audio</h3>
-          <p id="autoHint">Separa la guitarra y el bajo del audio y los pasa a notas. Tarda varios minutos y sale un borrador que conviene revisar. Si sabes el tempo, escríbelo: ayuda a que los compases queden bien.</p>
+          <p id="autoHint">Primero separa la guitarra y el bajo y escúchalos; luego pásalos a notas. Tarda varios minutos y sale un borrador que conviene revisar. Si sabes el tempo, escríbelo: ayuda a que los compases queden bien.</p>
           <div class="gen-row">
             <input type="number" id="bpm" min="40" max="260" step="1" placeholder="BPM" aria-label="Tempo aproximado en BPM (opcional)">
-            <button type="button" id="auto" class="btn ghost">Generar MIDI</button>
+            <button type="button" id="split" class="btn ghost">1. Separar pistas</button>
+            <button type="button" id="auto" class="btn ghost">2. Generar MIDI</button>
+          </div>
+          <button type="button" id="genOwn" class="gen-link">¿Ya tienes las pistas separadas (Moises, StemKit…)? Úsalas</button>
+          <div class="gen-stems" id="genStems" hidden>
+            <div class="gen-stem">
+              <span class="gs-name">Bajo</span>
+              <audio id="stemPlay-bass" controls preload="none" aria-label="Escuchar la pista de bajo"></audio>
+              <select id="stemUse-bass" aria-label="Qué pista de bajo pasar a notas">
+                <option value="separated">La que separó la app</option>
+                <option value="file">Mi pista…</option>
+                <option value="off">No pasar a notas</option>
+              </select>
+              <input type="file" id="stemFile-bass" accept=".wav,.mp3,.ogg,.flac" hidden>
+            </div>
+            <div class="gen-stem">
+              <span class="gs-name">Guitarra</span>
+              <audio id="stemPlay-guitar" controls preload="none" aria-label="Escuchar la pista de guitarra"></audio>
+              <select id="stemUse-guitar" aria-label="Qué pista de guitarra pasar a notas">
+                <option value="separated">La que separó la app</option>
+                <option value="file">Mi pista…</option>
+                <option value="off">No pasar a notas</option>
+              </select>
+              <input type="file" id="stemFile-guitar" accept=".wav,.mp3,.ogg,.flac" hidden>
+            </div>
+            <p class="gs-hint">Escucha cada pista. Si se cuela otro instrumento o la voz, el MIDI saldrá con notas de más: prueba con una pista separada por otro programa o deja esa sin pasar a notas.</p>
           </div>
           <div class="gen-msg" id="autoMsg" role="status"></div>
         </div>
@@ -1458,6 +1494,7 @@ $("audio").addEventListener("change", () => {
   const f = $("audio").files[0];
   if (f && !$("title").value) $("title").value = f.name.replace(/\.[^.]+$/, "").replace(/^\d+\s*/, "").replace(/_/g, " ");
   $("autoMsg").textContent = "";
+  forgetStems();   // las pistas separadas eran de otro audio
 });
 
 $("year").value = new Date().getFullYear();
@@ -1485,7 +1522,7 @@ async function loadStatus() {
   if (!s.audioToMidi) {
     $("detect").disabled = true;
     setDetectMsg("Para detectarlo solo, ejecuta una vez \"Instalar audio a MIDI.bat\". Mientras tanto puedes escribir el valor a mano.");
-    $("auto").disabled = true; $("bpm").disabled = true;
+    $("auto").disabled = $("split").disabled = $("genOwn").disabled = true; $("bpm").disabled = true;
     $("autoHint").textContent = "Para usarlo, ejecuta una vez \"Instalar audio a MIDI.bat\" en la carpeta de MidiToDlc y vuelve a abrir esta página.";
   }
 }
@@ -1579,6 +1616,10 @@ $("detect").addEventListener("click", async () => {
     $("offset").value = value;
     $("offset").dispatchEvent(new Event("input"));
     detectedOffset = value;
+    if (r.fromAudio) {
+      setDetectMsg("Este MIDI lo generó la app desde un audio: ya está en su tiempo, el desfase es 0. Si lo usas con ese mismo audio, no hay que moverlo.", "good");
+      return;
+    }
     const secs = (Math.abs(value) / 1000).toFixed(2).replace(".", ",");
     const what = value >= 0 ? `Las notas se retrasan ${secs} s para caer sobre el audio.` : `Las notas se adelantan ${secs} s para caer sobre el audio.`;
     if (r.sections < 3) setDetectMsg(what, "good");
@@ -1632,16 +1673,104 @@ function finished(ok, title, sub, body) {
   $("result").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
-$("auto").addEventListener("click", async () => {
+/* Pistas para pasar a notas: las que separó la app (escuchables) o las del usuario */
+const STEMS = ["bass", "guitar"];
+const STEM_NAMES = { bass: "bajo", guitar: "guitarra" };
+let separated = {};   // pista → URL de la que separó la app para este audio
+const stemUrls = {};  // URLs locales de las pistas propias, para soltarlas al cambiar
+
+function setStemSource(stem) {
+  const use = $("stemUse-" + stem).value, own = $("stemFile-" + stem).files[0], player = $("stemPlay-" + stem);
+  if (stemUrls[stem]) { URL.revokeObjectURL(stemUrls[stem]); delete stemUrls[stem]; }
+  player.pause();
+  if (use === "file" && own) player.src = stemUrls[stem] = URL.createObjectURL(own);
+  else if (use === "separated" && separated[stem]) player.src = separated[stem];
+  else player.removeAttribute("src");
+  player.hidden = use === "off";
+}
+
+function showStems() {
+  STEMS.forEach(stem => {
+    const select = $("stemUse-" + stem), has = Boolean(separated[stem]);
+    select.querySelector('option[value="separated"]').disabled = !has;
+    if (select.value === "separated" && !has) select.value = $("stemFile-" + stem).files[0] ? "file" : "off";
+    setStemSource(stem);
+  });
+  $("genStems").hidden = false;
+}
+
+function forgetStems() {
+  separated = {};
+  STEMS.forEach(stem => { $("stemFile-" + stem).value = ""; $("stemUse-" + stem).value = "separated"; setStemSource(stem); });
+  $("genStems").hidden = true;
+}
+
+STEMS.forEach(stem => {
+  $("stemUse-" + stem).addEventListener("change", () => {
+    if ($("stemUse-" + stem).value === "file" && !$("stemFile-" + stem).files[0]) $("stemFile-" + stem).click();
+    setStemSource(stem);
+  });
+  $("stemFile-" + stem).addEventListener("change", () => {
+    if ($("stemFile-" + stem).files[0]) $("stemUse-" + stem).value = "file";
+    else if ($("stemUse-" + stem).value === "file") $("stemUse-" + stem).value = separated[stem] ? "separated" : "off";
+    setStemSource(stem);
+  });
+});
+
+$("genOwn").addEventListener("click", () => {
+  STEMS.forEach(stem => { if (!separated[stem]) $("stemUse-" + stem).value = "off"; });
+  showStems();
+  $("stemUse-bass").focus();
+});
+
+$("split").addEventListener("click", async () => {
   const audio = $("audio").files[0];
   if (!audio) { $("autoMsg").textContent = "Primero elige el audio de la canción, arriba."; $("audio").focus(); return; }
   $("autoMsg").textContent = "";
-  $("auto").disabled = true; $("go").disabled = true;
+  $("split").disabled = $("auto").disabled = $("go").disabled = true;
+  $("split").textContent = "Separando…";
+  working("Separando las pistas", "Sacando la guitarra y el bajo del audio. Tarda unos minutos: no cierres la página.");
+  try {
+    const fd = new FormData(); fd.append("audio", audio);
+    const r = await (await fetch("/api/audio2midi/separate", { method: "POST", body: fd })).json();
+    if (!r.ok) { finished(false, "No se pudieron separar las pistas", "", `<pre>${esc(r.error)}</pre>`); return; }
+    // La URL cambia en cada separación: si no, el navegador podría tocar la pista anterior guardada
+    const fresh = Date.now();
+    separated = Object.fromEntries(r.stems.map(s => [s.name, `${s.url}&t=${fresh}`]));
+    STEMS.forEach(stem => { if (separated[stem]) $("stemUse-" + stem).value = "separated"; });
+    showStems();
+    finished(true, "Pistas separadas", "Escúchalas abajo, en Notas, y pulsa «2. Generar MIDI»",
+      `<div class="where">Quedaron guardadas en:<span class="path">${esc(r.folder)}</span></div>`);
+    $("genStems").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (e) {
+    finished(false, "No se pudieron separar las pistas", "", `<pre>${esc(e)}</pre>`);
+  } finally {
+    $("split").textContent = "1. Separar pistas";
+    $("split").disabled = $("auto").disabled = $("go").disabled = false;
+  }
+});
+
+$("auto").addEventListener("click", async () => {
+  const audio = $("audio").files[0];
+  if (!audio) { $("autoMsg").textContent = "Primero elige el audio de la canción, arriba."; $("audio").focus(); return; }
+  const chosen = $("genStems").hidden ? null : STEMS.filter(stem => $("stemUse-" + stem).value !== "off");
+  if (chosen && !chosen.length) { $("autoMsg").textContent = "Elige al menos una pista para pasar a notas."; return; }
+  const missing = (chosen || []).find(stem => $("stemUse-" + stem).value === "file" && !$("stemFile-" + stem).files[0]);
+  if (missing) { $("autoMsg").textContent = `Falta elegir tu pista de ${STEM_NAMES[missing]}.`; return; }
+  $("autoMsg").textContent = "";
+  $("auto").disabled = $("split").disabled = true; $("go").disabled = true;
   $("auto").textContent = "Generando…";
-  working("Generando el MIDI", "Separando la guitarra y el bajo y pasándolos a notas. Tarda unos minutos: no cierres la página.");
+  working("Generando el MIDI", chosen
+    ? `Pasando a notas: ${chosen.map(stem => STEM_NAMES[stem]).join(" y ")}. Tarda unos minutos: no cierres la página.`
+    : "Separando la guitarra y el bajo y pasándolos a notas. Tarda unos minutos: no cierres la página.");
   try {
     const fd = new FormData(); fd.append("audio", audio);
     if ($("bpm").value) fd.append("bpm", $("bpm").value);
+    if (chosen) STEMS.forEach(stem => {
+      const use = $("stemUse-" + stem).value;
+      fd.append(stem === "bass" ? "useBass" : "useGuitar", use);
+      if (use === "file") fd.append(stem + "File", $("stemFile-" + stem).files[0]);
+    });
     const r = await (await fetch("/api/audio2midi", { method: "POST", body: fd })).json();
     if (!r.ok) {
       finished(false, "No se pudo generar el MIDI", "", `<pre>${esc(r.error)}</pre>`);
@@ -1653,14 +1782,17 @@ $("auto").addEventListener("click", async () => {
     window.Library.markAudioFresh();   // el MIDI nuevo salió de este audio: se guardan juntos
     $("midi").files = dt.files;
     $("midi").dispatchEvent(new Event("change"));
+    // Salió de este mismo audio: ya está en su tiempo, cualquier desfase anterior produciría eco
+    $("offset").value = 0;
+    $("offset").dispatchEvent(new Event("input"));
     finished(true, "MIDI generado",
       `${r.guitarNotes} notas de guitarra y ${r.bassNotes} de bajo, a unos ${Math.round(r.tempo)} BPM`,
       `<div class="where">Ya quedó cargado en <b>Notas</b>. También se guardó, junto con las pistas separadas, en:<span class="path">${esc(r.folder)}</span></div>`);
   } catch (e) {
     finished(false, "No se pudo generar el MIDI", "", `<pre>${esc(e)}</pre>`);
   } finally {
-    $("auto").textContent = "Generar MIDI";
-    $("auto").disabled = false; $("go").disabled = false;
+    $("auto").textContent = "2. Generar MIDI";
+    $("auto").disabled = $("split").disabled = false; $("go").disabled = false;
   }
 });
 
@@ -1689,7 +1821,7 @@ $("form").addEventListener("submit", async (ev) => {
   const fd = new FormData($("form"));
   fd.set("arrangements", JSON.stringify(arrangements));
   fd.set("dd", $("dd").checked); fd.set("copy", $("copy").checked);
-  $("go").disabled = true; $("auto").disabled = true; $("go").textContent = "Creando…";
+  $("go").disabled = true; $("auto").disabled = $("split").disabled = true; $("go").textContent = "Creando…";
   try {
     // Con la mezcla de pistas elegida, el .psarc lleva esa mezcla en lugar del audio original
     if ($("stemsBuild").checked && !$("stemsBuildLabel").hidden) {
@@ -1714,7 +1846,7 @@ $("form").addEventListener("submit", async (ev) => {
     finished(false, "No se generó el .psarc", "", `<pre>${esc(e)}</pre>`);
   } finally {
     $("go").disabled = false; $("go").textContent = "Crear canción";
-    $("auto").disabled = !autoAvailable;
+    $("auto").disabled = $("split").disabled = !autoAvailable;
   }
 });
 

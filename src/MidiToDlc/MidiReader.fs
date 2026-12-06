@@ -52,7 +52,7 @@ let private ticksToMs (tempoMap: TempoMap) (ticks: int64) =
     let metric = TimeConverter.ConvertTo<MetricTimeSpan>(ticks, tempoMap)
     float metric.TotalMicroseconds / 1000.0
 
-let private readSettings () =
+let readSettings () =
     ReadingSettings(
         InvalidChunkSizePolicy = InvalidChunkSizePolicy.Ignore,
         NotEnoughBytesPolicy = NotEnoughBytesPolicy.Ignore,

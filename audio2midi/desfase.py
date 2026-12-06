@@ -86,12 +86,31 @@ def best_lag(env, times, center, radius=FINE_RANGE_S):
     return float(lags[scores.argmax()]), float(scores.max())
 
 
+FROM_AUDIO_MARK = "MidiToDlc: generado desde el audio"   # lo escribe audio2midi.py
+
+
+def generated_from_audio(path):
+    import mido
+    try:
+        midi = mido.MidiFile(path)
+    except Exception:
+        return False
+    return any(msg.type == "text" and msg.text == FROM_AUDIO_MARK for track in midi.tracks for msg in track)
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     warnings.filterwarnings("ignore")
     if len(sys.argv) < 3:
         raise ValueError("uso: desfase.py <archivo.mid> <audio>")
     import librosa
+
+    # Un MIDI que audio2midi sacó del audio ya está en su tiempo: medirlo solo puede equivocarse
+    # (con Presencia daba 358 ms en vez de ~0 y las notas sonaban como un eco del bajo)
+    if generated_from_audio(sys.argv[1]):
+        print(json.dumps({"offsetMs": 0, "harmonyMs": 0, "firstSoundMs": 0, "agrees": True, "spreadMs": 0,
+                          "sectionCount": 0, "steady": True, "sections": [], "fromAudio": True}, ensure_ascii=False), flush=True)
+        return
 
     progress("Leyendo el MIDI y el audio...")
     pm, starts = load_midi(sys.argv[1])

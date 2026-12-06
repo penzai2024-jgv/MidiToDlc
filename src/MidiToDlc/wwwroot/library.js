@@ -251,7 +251,8 @@ window.Library = (() => {
   }
 
   async function fetchFile(url, name) {
-    const res = await fetch(url);
+    // Sin caché: el MIDI puede haber cambiado en el editor de notas con la misma dirección
+    const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) throw new Error(`Falta el archivo ${name} en la biblioteca.`);
     // Con poco espacio libre en el disco, blob() falla en archivos grandes; arrayBuffer() usa la memoria
     return new File([await res.arrayBuffer()], name);
@@ -353,6 +354,29 @@ window.Library = (() => {
     touch();
   }
 
+  /* Si ese audio ya se separó en «Generarlo desde el audio», la canción se queda con sus pistas
+     para tocarla con ellas. Si no había separación, no pasa nada */
+  async function adoptSeparated(id, audioName) {
+    try {
+      const fd = new FormData(); fd.append("audioName", audioName);
+      const res = await fetch(`/api/songs/${id}/stems/adopt`, { method: "POST", body: fd });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.adopted) songChanged(data.song);
+    } catch { /* la canción queda igual, sin pistas: se pueden separar luego desde Pistas */ }
+  }
+
+  /* Vuelve a abrir la canción con su MIDI editado; si está sonando, espera a que se detenga */
+  let reloadTimer = null;
+  function reloadEdited(id) {
+    clearTimeout(reloadTimer);
+    if (current?.id !== id) return;
+    if (window.Preview.isPlaying()) { reloadTimer = setTimeout(() => reloadEdited(id), RELOAD_WAIT_MS); return; }
+    const song = songs.find(s => s.id === id);
+    if (song) openSong(song);
+  }
+  const RELOAD_WAIT_MS = 1000;
+
   /* ---------- Cargar y guardar ---------- */
   /* Registra los MIDI recién leídos y deja el formulario con esa canción. Devuelve sus ajustes, si los tiene */
   async function adopt(files) {
@@ -370,6 +394,7 @@ window.Library = (() => {
     if (!isNew) { $("title").value = song.title; $("artist").value = song.artist; }
     // Si falla un archivo la canción se abre igual: sus ajustes no se pueden perder por eso
     const failed = [];
+    const newAudio = fresh("audio") ? $("audio").files[0].name : null;
     for (const kind of Object.keys(ASSETS)) {
       try {
         if (fresh(kind)) await storeAsset(kind);
@@ -378,6 +403,7 @@ window.Library = (() => {
         failed.push(`${ASSETS[kind].label}: ${e.message}`);
       }
     }
+    if (newAudio && !current?.stems?.length) await adoptSeparated(song.id, newAudio);
     if (failed.length) setStatus(`No se pudo cargar. ${failed.join(" ")}`, "warn");
     else if (notice) setStatus(notice, "warn");
     else setStatus(isNew ? `«${$("title").value || songName(current)}» quedó guardada en tu biblioteca.` : `Abierta «${songName(current)}», con tus ajustes.`);
@@ -580,6 +606,13 @@ window.Library = (() => {
     $("offset").addEventListener("input", touch);
     setInterval(() => { if (window.Preview.isPlaying()) touch(); }, PLAYING_SAVE_MS);
     window.addEventListener("pagehide", save);
+    // El editor de notas (otra pestaña) guardó cambios en el MIDI: si es la canción abierta, se vuelve a leer
+    window.addEventListener("storage", (ev) => {
+      if (ev.key !== "midiEdited" || !ev.newValue) return;
+      let edited = null;
+      try { edited = JSON.parse(ev.newValue).song; } catch { return; }
+      reloadEdited(edited);
+    });
     $("libNew").addEventListener("click", () => { save(); location.reload(); });
     try { $("libSort").value = localStorage.getItem(SORT_KEY) || "recent"; } catch {}
     if (!$("libSort").value) $("libSort").value = "recent";
