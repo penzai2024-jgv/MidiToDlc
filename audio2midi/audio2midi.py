@@ -28,6 +28,9 @@ STEM_SETTINGS = {
                "min_len": 0.06, "max_poly": 3, "name": "Guitarra", "program": 29, "channel": 0},
     "bass": {"min_hz": 30.0, "max_hz": 400.0, "onset": 0.35, "frame": 0.3, "min_amp": 0.25,
              "min_len": 0.06, "max_poly": 1, "name": "Bajo", "program": 33, "channel": 1},
+    # La voz es una sola línea: del Do grave de un bajo cantante al Do agudo de una soprano
+    "vocals": {"min_hz": 65.0, "max_hz": 1100.0, "onset": 0.5, "frame": 0.3, "min_amp": 0.3,
+               "min_len": 0.08, "max_poly": 1, "name": "Voz", "program": 53, "channel": 2},
 }
 
 
@@ -55,6 +58,82 @@ ONSET_DELAY_S = 0.027
 FROM_AUDIO_MARK = "MidiToDlc: generado desde el audio"
 GATE_FRAME_S = 0.05
 GATE_LOUD_PERCENTILE = 99   # la "parte fuerte": robusta a un golpe suelto
+
+
+# Batería: cada golpe de la pista separada se clasifica una sola vez por cómo suena en cada banda,
+# como nota de batería General MIDI (canal 10): bombo en los graves, caja en los medios, platillo en los agudos.
+# El ataque de la caja (y el clic del bombo) también suena en los agudos: solo es platillo si los agudos mandan.
+DRUM_BANDS = [   # (nombre, Hz desde, Hz hasta, nota GM)
+    ("bombo", 30.0, 150.0, 36),
+    ("caja", 180.0, 2500.0, 38),
+    ("platillo", 6000.0, 14000.0, 42),
+]
+DRUM_HIT_S = 0.12        # lo que dura cada golpe en el MIDI
+DRUM_MIN_GAP_S = 0.07    # dos golpes no van más pegados que esto (fusas a 200 BPM)
+DRUM_GATE_DB = 35.0      # un golpe tiene que sonar a menos de esto de la parte fuerte de la pista
+DRUM_ONSET_DELTA = 0.07  # qué tanto tiene que destacar el ataque (curva normalizada a su parte fuerte)
+DRUM_PEAK_FRAMES = 4     # el golpe se mide en su punto más fuerte, poco después del ataque
+DRUM_BAND_DB = 9.0       # una banda suena en el golpe si está a menos de esto de su parte fuerte
+DRUM_BOTH_DB = 4.0       # bombo y caja juntos solo si los dos están así de cerca de lo suyo
+DRUM_HAT_OVER_DB = 3.0   # el platillo tiene que superar a la caja por esto (si no, es el ataque de la caja)
+DRUM_VEL_TOP = 118       # el golpe más fuerte; los demás bajan según cuánto más suaves suenan
+DRUM_VEL_PER_DB = 3.0
+DRUM_VEL_MIN = 35
+
+
+def drum_velocity(rel_db):
+    """Fuerza MIDI de un golpe que suena rel_db por debajo de la parte fuerte de su banda."""
+    return int(max(DRUM_VEL_MIN, min(DRUM_VEL_TOP, round(DRUM_VEL_TOP + rel_db * DRUM_VEL_PER_DB))))
+
+
+def classify_drum_hit(rel):
+    """Qué tambores suenan en un golpe, según (bombo, caja, platillo) en dB respecto de la parte fuerte de cada banda.
+    Devuelve [(nota_gm, dB)]; vacío si ninguna banda suena."""
+    low, mid, high = rel
+    kick, snare, hat = (b[3] for b in DRUM_BANDS)
+    drums = []
+    if max(low, mid) > -DRUM_BAND_DB:
+        if low >= mid or (low > -DRUM_BOTH_DB and mid > -DRUM_BOTH_DB):
+            drums.append((kick, low))
+        if mid > low or (low > -DRUM_BOTH_DB and mid > -DRUM_BOTH_DB):
+            drums.append((snare, mid))
+    if high > -DRUM_BAND_DB and high > mid + DRUM_HAT_OVER_DB:
+        drums.append((hat, high))
+    return drums
+
+
+def drum_hits(path):
+    """Golpes de una pista de batería separada: lista de [inicio_s, duración_s, nota_gm, fuerza 1-127]."""
+    import librosa
+    audio, sr = librosa.load(path, sr=22050, mono=True)
+    hop = 256
+    spec = np.abs(librosa.stft(audio, n_fft=2048, hop_length=hop))
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=2048)
+    levels = []
+    for _, lo, hi, _ in DRUM_BANDS:
+        band = spec[(freqs >= lo) & (freqs < hi)]
+        level = 20 * np.log10(np.sqrt(np.mean(band ** 2, axis=0)) + 1e-9)
+        levels.append(level - np.percentile(level, GATE_LOUD_PERCENTILE))
+    total = 20 * np.log10(np.sqrt(np.mean(spec ** 2, axis=0)) + 1e-9)
+    floor = np.percentile(total, GATE_LOUD_PERCENTILE) - DRUM_GATE_DB
+
+    env = librosa.onset.onset_strength(S=librosa.amplitude_to_db(spec, ref=np.max), sr=sr, hop_length=hop)
+    env = env / (np.percentile(env, GATE_LOUD_PERCENTILE) + 1e-9)
+    frames = librosa.util.peak_pick(env, pre_max=3, post_max=3, pre_avg=8, post_avg=8, delta=DRUM_ONSET_DELTA,
+                                    wait=max(1, int(DRUM_MIN_GAP_S * sr / hop)))
+    hits = []
+    last = len(total) - 1
+    for f in frames:
+        span = slice(f, min(last, f + DRUM_PEAK_FRAMES) + 1)
+        if total[span].max() < floor:
+            continue
+        rel = [float(level[span].max()) for level in levels]
+        t = round(float(librosa.frames_to_time(f, sr=sr, hop_length=hop)), 3)
+        for note, db in classify_drum_hit(rel):
+            hits.append([t, DRUM_HIT_S, note, drum_velocity(db)])
+    for name, _, _, note in DRUM_BANDS:
+        progress(f"Batería: {sum(1 for h in hits if h[2] == note)} golpes de {name}.")
+    return hits
 
 
 def progress(msg):
@@ -387,7 +466,28 @@ def main():
                         help="solo separa las pistas de --stems en WAV, para escucharlas antes de pasarlas a notas")
     parser.add_argument("--guitar", help="pista de guitarra ya separada: se usa en vez de separar")
     parser.add_argument("--bass", help="pista de bajo ya separada: se usa en vez de separar")
+    parser.add_argument("--drums", action="store_true",
+                        help="pasa a golpes la pista de batería ya separada que viene en <audio>")
+    parser.add_argument("--voice", action="store_true",
+                        help="pasa a notas la pista de voz ya separada que viene en <audio> (sin MIDI ni pulso)")
     args = parser.parse_args()
+
+    if args.drums:
+        if not os.path.isfile(args.audio):
+            raise FileNotFoundError(f"No se encontró la pista de batería {args.audio}")
+        progress("Pasando la batería a golpes...")
+        print(json.dumps({"notes": drum_hits(args.audio)}), flush=True)
+        return
+
+    if args.voice:
+        if not os.path.isfile(args.audio):
+            raise FileNotFoundError(f"No se encontró la pista de voz {args.audio}")
+        progress("Pasando la voz a notas...")
+        notes = transcribe("vocals", args.audio)
+        # En segundos del audio: [inicio, duración, tono, fuerza 1-127]
+        out = [[round(s, 3), round(e - s, 3), p, int(max(30, min(127, a * 127)))] for s, e, p, a in notes]
+        print(json.dumps({"notes": out}), flush=True)
+        return
 
     if args.separate_only:
         os.makedirs(args.out_dir, exist_ok=True)

@@ -75,6 +75,7 @@
   window.Offline = {
     /** Botón atrás de Android: cierra lo que esté abierto, como Esc. false = no había nada, la app se cierra */
     back() {
+      if (window.Acoustic?.isOpen()) { window.Acoustic.back(); return true; }
       const learn = document.getElementById("learn");
       const study = document.getElementById("study");
       if ((learn && !learn.hidden) || (study && !study.hidden)) {
@@ -90,6 +91,11 @@
       window.Library?.refresh?.();
       say("Llegaron canciones nuevas desde el PC.");
     },
+    /** La app no pudo conectarse al PC (vuelve aquí con el motivo) */
+    pcFailed(message) {
+      const form = document.querySelector(".pc-connect");
+      if (form) pcState(form, "off", "Sin conexión con el PC", message); else say(message, "warn");
+    },
     /** Resultado de «Importar canción» */
     async imported(id, error) {
       if (error) { say(error, "warn"); return; }
@@ -99,8 +105,79 @@
     },
   };
 
+  /* ---------- Admin: usar el PC desde el sofá (con el PC prendido y MidiToDlc abierto) ---------- */
+  const ADDRESS = /^[A-Za-z0-9.-]{1,64}(:\d{1,5})?$/;
+
+  function adminForm() {
+    const saved = window.AndroidApp.pcAddress?.() || "";
+    const body = document.createElement("div");
+    body.className = "pc-connect";
+    body.innerHTML = `
+      <p class="pc-lead">Crea canciones y videos desde aquí: el trabajo pesado lo hace el PC.
+        En el PC abre MidiToDlc y toca <b>📱 Celular</b> (arriba a la derecha): ahí están la dirección y el PIN.</p>
+      <div class="pc-state" id="pcState" data-state="idle" role="status">
+        <b id="pcStateTitle">Sin conectar</b>
+        <span id="pcMsg">El celular y el PC tienen que estar en la misma red Wi-Fi.</span>
+      </div>
+      <div class="pc-saved" id="pcSaved" hidden>
+        <button type="button" class="btn go" id="pcOpen">Abrir el PC (ya enlazado)</button>
+        <button type="button" class="btn ghost" id="pcForget">Olvidar este PC</button>
+      </div>
+      <form id="pcForm" class="pc-form">
+        <div><label class="f" for="pcAddress">Dirección del PC</label>
+          <input id="pcAddress" inputmode="url" autocomplete="off" placeholder="192.168.1.10:5179" required></div>
+        <div><label class="f" for="pcPin">PIN de 6 cifras</label>
+          <input id="pcPin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></div>
+        <button class="btn go" type="submit">Conectar al PC</button>
+      </form>
+      <p class="hint pc-back">Para volver a la práctica usa el botón Atrás del celular.</p>`;
+    const $q = (sel) => body.querySelector(sel);
+    $q("#pcAddress").value = saved.replace(/^https:\/\//, "");
+    $q("#pcSaved").hidden = !saved;
+    if (saved) pcState(body, "linked", "PC enlazado", `Último PC: ${saved.replace(/^https:\/\//, "")}. Ábrelo si MidiToDlc está abierto allá.`);
+    $q("#pcForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const address = $q("#pcAddress").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+      const pin = $q("#pcPin").value.trim();
+      if (!ADDRESS.test(address)) { pcState(body, "off", "Revisa la dirección", "Escríbela tal como sale en el PC, por ejemplo 192.168.1.10:5179."); return; }
+      if (!/^\d{6}$/.test(pin)) { pcState(body, "off", "Revisa el PIN", "El PIN son 6 números."); return; }
+      pcState(body, "busy", "Buscando el PC…", `Conectando con ${address}.`);
+      window.AndroidApp.connectPc(address, pin);
+    });
+    $q("#pcOpen").addEventListener("click", () => { pcState(body, "busy", "Abriendo el PC…", "Un momento."); window.AndroidApp.openPc(); });
+    $q("#pcForget").addEventListener("click", () => {
+      window.AndroidApp.forgetPc();
+      $q("#pcSaved").hidden = true; $q("#pcAddress").value = "";
+      pcState(body, "idle", "Sin conectar", "El celular y el PC tienen que estar en la misma red Wi-Fi.");
+    });
+    return body;
+  }
+
+  /* La tarjeta de estado: idle (sin conectar), busy (buscando), linked (enlazado) u off (falló) */
+  function pcState(root, state, title, text) {
+    const box = root.querySelector("#pcState");
+    if (!box) return;
+    box.dataset.state = state;
+    root.querySelector("#pcStateTitle").textContent = title;
+    root.querySelector("#pcMsg").textContent = text;
+  }
+
+  function openAdmin() {
+    const dlg = document.getElementById("lanDlg");
+    if (!dlg) return;
+    document.getElementById("lanTitle").textContent = "Conectar con el PC";
+    document.getElementById("lanBody").replaceChildren(adminForm());
+    dlg.showModal();
+  }
+
   function init() {
     const head = document.querySelector("#library .lib-head");
+    if (head && window.AndroidApp.connectPc) {
+      const admin = Object.assign(document.createElement("button"), { type: "button", className: "btn mini", textContent: "Admin · PC" });
+      admin.title = "Conecta con el PC por Wi-Fi para crear canciones y videos desde el celular";
+      admin.addEventListener("click", openAdmin);
+      head.append(admin);
+    }
     if (head) {
       const btn = Object.assign(document.createElement("button"), { type: "button", className: "btn mini", textContent: "Importar canción" });
       btn.title = "Abre un archivo .mtd que te pasaste desde el PC (por WhatsApp, Drive, cable…)";

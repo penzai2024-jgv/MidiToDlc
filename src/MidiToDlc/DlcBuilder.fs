@@ -77,7 +77,10 @@ let choosePart (song: MidiReader.MidiSong) (instrument: Instrument) (partId: str
         let pool = if preferred.IsEmpty then song.Parts else preferred
         pool |> List.maxBy (fun p -> p.Notes.Length)
 
-/// Busca la carpeta dlc de Rocksmith 2014 en las bibliotecas de Steam.
+/// Donde está instalado el juego en este equipo, fuera de Steam
+let rocksmithFolder = @"C:\Rocksmith 2014 Edition - Remastered"
+
+/// Busca la carpeta dlc de Rocksmith 2014: primero en rocksmithFolder y luego en las bibliotecas de Steam.
 let tryFindRocksmithDlcFolder () =
     let steamRoots =
         [ Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
@@ -99,8 +102,8 @@ let tryFindRocksmithDlcFolder () =
             root :: extra)
         |> List.distinct
 
-    libraries
-    |> List.map (fun lib -> Path.Combine(lib, "steamapps", "common", "Rocksmith2014", "dlc"))
+    Path.Combine(rocksmithFolder, "dlc")
+    :: (libraries |> List.map (fun lib -> Path.Combine(lib, "steamapps", "common", "Rocksmith2014", "dlc")))
     |> List.tryFind Directory.Exists
 
 let private tryFindWwise (configured: string option) =

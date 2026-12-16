@@ -57,13 +57,13 @@ window.Preview = (() => {
   let score = null;        // { key, bars, elements: Map, current, width }
 
   // Audio
-  let ctx = null, master = null, audioGain = null, notesGain = null, clickGain = null;
+  let ctx = null, master = null, recordTap = null, liveGain = null, audioGain = null, notesGain = null, clickGain = null;
   let trackGains = new Map();
   let buffer = null, bufferFile = null, source = null;
   let rate = 1;            // velocidad: el audio se oye con un elemento de audio que no cambia el tono
   let mediaEl = null, mediaUrl = null, mediaTimer = null;
   // Pistas separadas: si la canción las tiene, suenan ellas en lugar del audio original, cada una con su volumen
-  let stems = [];          // { url, level, buffer, gain, src, media }
+  let stems = [];          // { url, level, blob, buffer, gain, src, media, length }
   let sourceMode = "both"; // qué se oye: "audio", "both" o "notes"
   let loopRange = { a: null, b: null };
   let countIn = false, metronome = false, chordsOn = false;
@@ -87,7 +87,7 @@ window.Preview = (() => {
       const n = t.notes[t.notes.length - 1];
       return n ? Math.max(m, (n[0] + n[1]) / 1000 + offsetS()) : m;
     }, 0);
-    const stemsEnd = stems.reduce((m, s) => Math.max(m, s.buffer ? s.buffer.duration : 0), 0);
+    const stemsEnd = stems.reduce((m, s) => Math.max(m, stemLength(s)), 0);
     return Math.max(stems.length ? stemsEnd : buffer ? buffer.duration : 0, last, 1);
   }
 
@@ -111,8 +111,12 @@ window.Preview = (() => {
     limiter.threshold.value = -2; limiter.knee.value = 0; limiter.ratio.value = 20;
     limiter.attack.value = 0.002; limiter.release.value = 0.08;
     limiter.connect(ctx.destination);
-    master = ctx.createGain();   // la suma sin procesar: es lo que toma la grabación
+    master = ctx.createGain();
     master.connect(limiter);
+    // Lo que se toca en vivo va directo a la salida: el limitador retiene el sonido unos milisegundos
+    liveGain = ctx.createGain(); liveGain.connect(ctx.destination);
+    recordTap = ctx.createGain();   // la suma sin procesar: es lo que toma la grabación
+    master.connect(recordTap); liveGain.connect(recordTap);
     audioGain = ctx.createGain(); audioGain.connect(master);
     notesGain = ctx.createGain(); notesGain.connect(master);
     clickGain = ctx.createGain(); clickGain.gain.value = 0.5; clickGain.connect(master);
@@ -299,7 +303,7 @@ window.Preview = (() => {
   /* ---------- Pistas separadas ---------- */
   function setStems(urls) {
     pause();
-    stems.forEach(s => { s.media?.pause(); s.gain?.disconnect(); });
+    stems.forEach(s => { s.media?.pause(); s.gain?.disconnect(); if (s.blobUrl) URL.revokeObjectURL(s.blobUrl); });
     stems = urls.map(url => ({ url, level: 1, buffer: null, gain: null, src: null, media: null }));
     if (!el("previewBlock").hidden) draw();
   }
@@ -311,59 +315,78 @@ window.Preview = (() => {
     if (s.gain) s.gain.gain.value = level;
   }
 
-  /* Se decodifican al reproducir: así arrancan juntas, en el mismo instante del reloj de audio */
-  async function loadStems() {
-    const missing = stems.filter(s => !s.buffer);
+  const stemLength = (s) => s.buffer?.duration || s.length || 0;
+
+  /* A velocidad normal se decodifican enteras: así arrancan juntas, en el mismo instante del reloj de audio.
+     A otra velocidad suenan por elementos de audio y no hace falta: en un celular son 10 s de espera */
+  async function loadStems(decode = rate === 1) {
+    const missing = stems.filter(s => decode ? !s.buffer : !s.media);
     if (!missing.length) return;
     setMsg("Preparando las pistas separadas…");
     const list = stems;
     const failed = [];
     await Promise.all(missing.map(async s => {
       try {
-        const res = await fetch(s.url);
-        if (!res.ok) throw new Error();
-        s.buffer = await ctx.decodeAudioData(await res.arrayBuffer());
+        if (!s.blob) {
+          const res = await fetch(s.url);
+          if (!res.ok) throw new Error();
+          s.blob = await res.blob();
+        }
+        if (decode) s.buffer = await ctx.decodeAudioData(await s.blob.arrayBuffer());
+        else if (list === stems) await openStemMedia(s);
       } catch { failed.push(s); }
     }));
     if (list !== stems) return;   // mientras tanto se abrió otra canción
-    list.forEach(s => {
-      if (s.gain) return;
-      s.gain = ctx.createGain();
-      s.gain.gain.value = s.level;
-      s.gain.connect(audioGain);
-    });
+    list.forEach(stemGain);
     setMsg(failed.length ? `No pude abrir ${failed.length === 1 ? "una pista" : failed.length + " pistas"}: suenan las demás.` : "", failed.length ? "warn" : undefined);
+  }
+
+  function stemGain(s) {
+    if (s.gain) return s.gain;
+    s.gain = ctx.createGain();
+    s.gain.gain.value = s.level;
+    s.gain.connect(audioGain);
+    return s.gain;
+  }
+
+  /* Lee de memoria (blob) para no depender de que el servidor entregue el archivo por trozos */
+  function openStemMedia(s) {
+    s.blobUrl = URL.createObjectURL(s.blob);
+    const media = new Audio();
+    media.preservesPitch = true;
+    ctx.createMediaElementSource(media).connect(stemGain(s));
+    return new Promise((done, fail) => {
+      media.addEventListener("loadedmetadata", () => { s.media = media; s.length = media.duration; done(); }, { once: true });
+      media.addEventListener("error", () => fail(new Error("pista ilegible")), { once: true });
+      media.src = s.blobUrl;
+    });
   }
 
   /* A otra velocidad cada pista va por un elemento de audio, que no cambia el tono */
   function startStems(pos, lead) {
     stems.forEach(s => {
-      if (!s.buffer || pos >= s.buffer.duration) return;
-      if (rate === 1) {
+      if (pos >= stemLength(s)) return;
+      if (rate === 1 && s.buffer) {
         s.src = ctx.createBufferSource();
         s.src.buffer = s.buffer;
         s.src.connect(s.gain);
         s.src.start(startCtx, pos);
         return;
       }
-      if (!s.media) {
-        s.media = new Audio();
-        s.media.preservesPitch = true;
-        s.media.src = s.url;
-        ctx.createMediaElementSource(s.media).connect(s.gain);
-      }
+      if (!s.media) return;
       s.media.playbackRate = rate;
       s.media.currentTime = pos;
     });
-    if (rate !== 1) {
-      mediaTimer = setTimeout(() => stems.forEach(s => s.media?.play().catch(() => setMsg("No pude reproducir las pistas a esta velocidad.", "warn"))), lead * 1000);
+    const byMedia = stems.filter(s => s.media && !s.src && pos < stemLength(s));
+    if (byMedia.length) {
+      mediaTimer = setTimeout(() => byMedia.forEach(s => s.media.play().catch(e => { if (e.name !== "AbortError") setMsg("No pude reproducir las pistas a esta velocidad.", "warn"); })), lead * 1000);
     }
   }
 
   /* La mezcla de las pistas con su volumen actual, para crear la canción con ella */
   async function renderStemMix() {
     ensureContext();
-    await loadStems();
+    await loadStems(true);
     const ready = stems.filter(s => s.buffer);
     if (!ready.length) throw new Error("No pude abrir las pistas separadas.");
     const sampleRate = ready[0].buffer.sampleRate;
@@ -446,7 +469,9 @@ window.Preview = (() => {
     el("pvPlay").disabled = true; el("barPlay").disabled = true;
     await ctx.resume();
     await loadInstruments();
-    if (stems.length) await loadStems(); else await loadAudio();
+    if (!stems.length) await loadAudio();
+    // Si la velocidad cambia mientras cargan, se cargan como la nueva las necesita
+    for (let loaded = null; stems.length && loaded !== rate;) { loaded = rate; await loadStems(); }
     el("pvPlay").disabled = false; el("barPlay").disabled = false;
     if (!stems.length && !el("audio").files[0]) setMsg("Sin audio cargado: suenan solo las notas. Para probar el desfase, elige el audio arriba.");
     applyVolumes();
@@ -918,13 +943,17 @@ window.Preview = (() => {
   function keyLayout(min, max, w) {
     const lo = min - (min % 12);
     const hi = Math.max(max + (11 - (max % 12)), lo + 23);
+    return keysBetween(lo, hi, w);
+  }
+
+  function keysBetween(lo, hi, w) {
     const whites = [];
     for (let p = lo; p <= hi; p++) if (WHITE_KEYS.includes(p % 12)) whites.push(p);
     const keyW = w / whites.length, blackW = keyW * 0.62;
     const at = new Map();
     whites.forEach((p, i) => {
       at.set(p, { x: i * keyW + 0.5, w: keyW - 1 });
-      if ([0, 2, 5, 7, 9].includes(p % 12)) at.set(p + 1, { x: (i + 1) * keyW - blackW / 2, w: blackW, black: true });
+      if ([0, 2, 5, 7, 9].includes(p % 12) && p + 1 <= hi) at.set(p + 1, { x: (i + 1) * keyW - blackW / 2, w: blackW, black: true });
     });
     return { lo, hi, whites, keyW, blackW, at };
   }
@@ -936,8 +965,8 @@ window.Preview = (() => {
     drawKeys(g, keyLayout(min, max, w), h, new Map(sounding.map(n => [n[source.pitchAt], color])));
   }
 
-  /* pressed: tono → color */
-  function drawKeys(g, layout, h, pressed) {
+  /* pressed: tono → color. allNames: el nombre en todas las teclas blancas, para quien aprende */
+  function drawKeys(g, layout, h, pressed, allNames = false) {
     const { hi, whites, keyW, blackW } = layout;
     const blackH = h * 0.6;
     const press = (x, y, kw, kh, color) => {
@@ -964,7 +993,7 @@ window.Preview = (() => {
     if (keyW < 14) return;
     g.textAlign = "center"; g.textBaseline = "alphabetic";
     whites.forEach((p, i) => {
-      const labelled = pressed.has(p) || p % 12 === 0;
+      const labelled = allNames || pressed.has(p) || p % 12 === 0;
       if (!labelled) return;
       g.fillStyle = "#111"; g.font = (pressed.has(p) ? "800 " : "600 ") + "11px " + token("--ui");
       const x = (i + 0.5) * keyW;
@@ -1210,7 +1239,12 @@ window.Preview = (() => {
     rate = percent / 100;
     el("barSpeedRange").value = percent;
     el("barSpeedValue").textContent = el("barSpeedLabel").textContent = `${percent}%`;
-    if (playing) { silenceScheduled(); start(pos); }
+    if (playing && stems.some(s => !s.buffer && !s.media || rate !== 1 && !s.media)) {
+      // Al pasar de normal a otra velocidad faltan los elementos de audio: se abren y sigue donde iba
+      pause();
+      pausedPos = pos;
+      play();
+    } else if (playing) { silenceScheduled(); start(pos); }
   }
 
   function setSourceMode(mode) {
@@ -1296,7 +1330,7 @@ window.Preview = (() => {
   function onShortcut(ev) {
     const key = ev.key.toLowerCase();
     const target = ev.target;
-    if (window.Learn.isOpen()) return;
+    if (window.Learn.isOpen() || window.Acoustic.isOpen()) return;
     const typing = target.closest?.("input:not([type=range]):not([type=checkbox]), select, textarea");
     // Espacio en un botón ya lo pulsa, y las flechas en un deslizador ya lo mueven
     const native = (key === " " && target.closest?.("button")) || (key.startsWith("arrow") && target.matches?.("input[type=range]"));
@@ -1473,6 +1507,7 @@ window.Preview = (() => {
     allTabs = all;
     el("learnOpen").disabled = !all.length;
     el("studyOpen").disabled = !all.length;
+    el("acousticOpen").disabled = !all.length;
     posKey = null;
     const wanted = pending?.tab ?? currentArr?.key;
     const keep = all.find(a => a.key === wanted);
@@ -1779,8 +1814,10 @@ window.Preview = (() => {
     source: () => sourceMode,
     hasAudio: () => stems.length > 0 || el("audio").files.length > 0,
     audioContext: () => { ensureContext(); return ctx; },
-    songOutput: () => { ensureContext(); return master; },
+    songOutput: () => { ensureContext(); return recordTap; },
+    liveOutput: () => { ensureContext(); return liveGain; },
     drawTab: (canvas, tab, pos) => drawTab(canvas, tab, pos),
+    piano: { keysBetween, drawKeys, drawNote: drawPianoNote },
     trackOf: (tab) => tracks.find(t => t.id === tab.trackId),
     mutedTracks: () => tracks.filter(t => t.muted).map(t => t.id),
     setTrackMuted: (id, muted) => {

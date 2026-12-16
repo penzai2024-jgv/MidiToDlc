@@ -17,6 +17,7 @@
       <li>Aparecerá «La conexión no es privada»: toca <b>Configuración avanzada</b> y luego <b>Continuar</b>. Es normal: el certificado lo creó este PC.</li>
       <li>Escribe este PIN (solo la primera vez):<div class="pin">${esc(info.pin)}</div></li>
     </ol>
+    <p style="color:var(--ink-2);font-size:14px;margin:0 0 10px">En la app <b>MidiToDlc Práctica</b>: toca <b>Admin · PC</b> y escribe la dirección (sin «https://») y el PIN. Desde ahí creas canciones y videos; los videos los hace este PC.</p>
     <p style="color:var(--ink-3);font-size:13px;margin:0 0 14px">Si no carga, Windows puede estar bloqueando la conexión: permite MidiToDlc en «Redes privadas» cuando el Firewall lo pregunte.
     Con el bajo conectado al celular, ajusta la latencia en «Aprende la canción».
     Para tenerla como app: en Chrome del celular, menú ⋮ → «Agregar a pantalla de inicio».</p>`;

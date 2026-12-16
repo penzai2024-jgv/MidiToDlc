@@ -2,18 +2,29 @@ package com.miditodlc.practica;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.net.http.SslCertificate;
+import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -21,6 +32,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -34,17 +46,26 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.net.URL;
+import java.security.MessageDigest;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 
 /**
  * MidiToDlc Práctica: la página de «Aprende la canción» dentro de un WebView, sin el PC.
@@ -63,12 +84,24 @@ public class MainActivity extends Activity {
     private static final Pattern SONG_FILE = Pattern.compile("^/api/songs/([^/]+)/files/(audio|art)$");
     private static final Pattern SONG_JSON = Pattern.compile("^/api/songs/([^/]+)/(lyrics|preview|tracks)$");
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d*)-(\\d*)");
+    // Admin: la app abre la página del PC por Wi-Fi (HTTPS con el certificado propio del PC)
+    private static final Pattern PC_ADDRESS = Pattern.compile("^[A-Za-z0-9.-]{1,64}(:\\d{1,5})?$");
+    private static final Pattern PIN = Pattern.compile("^\\d{6}$");
+    private static final String PC_PORT = "5179";
+    private static final String PREFS = "pc", KEY_ADDRESS = "address", KEY_CERT = "cert";
+    // Los videos del Estudio que hizo el PC se guardan en Películas/MidiToDlc (salen en la galería)
+    private static final String VIDEO_FOLDER = "MidiToDlc";
+    private static final Pattern UNSAFE_NAME = Pattern.compile("[\\\\/:*?\"<>|\\p{Cntrl}]+");
+    private static final int TIMEOUT_MS = 20000;
 
     private WebView web;
     private File songsDir;
     private File inboxDir;
     private PermissionRequest pendingPermission;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private boolean pairing;   // se acaba de escribir el PIN: el certificado que presente el PC queda como el suyo
+    private TextToSpeech voice;          // la profe de Guitarra acústica: el WebView no trae voz propia
+    private volatile boolean voiceReady;
     private static MainActivity current;   // la pantalla abierta, para avisarle que llegó un paquete
 
     /** Llegó un paquete por adb: si la app está abierta, aparece en la lista sin tener que volver a entrar */
@@ -81,6 +114,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (current == this) current = null;
+        if (voice != null) voice.shutdown();
         super.onDestroy();
     }
 
@@ -94,6 +128,9 @@ public class MainActivity extends Activity {
         current = this;
         unpackInbox();
 
+        startVoice();
+        // Solo la versión de prueba (build.ps1 -Debug) se deja inspeccionar desde el PC
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
         web = new WebView(this);
         setContentView(web);
         hideSystemBars();
@@ -108,6 +145,7 @@ public class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 Uri url = req.getUrl();
+                if (isPc(url)) return null;   // la página del PC la carga el WebView tal cual
                 if (!HOST.equals(url.getHost())) return notFound(); // sin internet: nada sale del celular
                 String path = url.getPath() == null ? "/" : url.getPath();
                 try {
@@ -117,7 +155,42 @@ public class MainActivity extends Activity {
                     return notFound();
                 }
             }
+
+            /** El PC usa un certificado hecho por él mismo: se acepta solo el de ese PC, el que había al enlazarlo */
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                Uri url = Uri.parse(error.getUrl());
+                String print = fingerprint(error.getCertificate());
+                Log.w(TAG, "certificado de " + url.getHost() + ":" + url.getPort() + " pc=" + isPc(url) + " huella=" + (print != null) + " enlazando=" + pairing);
+                if (!isPc(url) || print == null) {
+                    handler.cancel();
+                    if (isPc(url)) backHome("No se pudo leer el certificado del PC. Vuelve a intentarlo.");
+                    return;
+                }
+                String known = prefs().getString(KEY_CERT, "");
+                if (pairing) {
+                    prefs().edit().putString(KEY_CERT, print).apply();
+                    pairing = false;
+                    handler.proceed();
+                } else if (print.equals(known)) {
+                    handler.proceed();
+                } else {
+                    handler.cancel();
+                    backHome("El certificado del PC cambió (pasa si cambió su dirección). Vuelve a conectar con el PIN.");
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest req, android.webkit.WebResourceError error) {
+                Log.w(TAG, "error " + error.getErrorCode() + " " + error.getDescription() + " en " + req.getUrl().getHost() + ":" + req.getUrl().getPort() + req.getUrl().getPath());
+                if (req.isForMainFrame() && isPc(req.getUrl()))
+                    backHome("No se pudo conectar con el PC (" + req.getUrl().getHost() + ":" + req.getUrl().getPort() + ": "
+                        + error.getDescription() + "). Revisa que esté prendido, con MidiToDlc abierto y en la misma red Wi-Fi.");
+            }
         });
+        // «Descargar» del menú del video: lo guarda la app (el WebView no descarga nada por su cuenta)
+        web.setDownloadListener((url, agent, disposition, mime, length) ->
+            saveFromPc(url, "MidiToDlc " + System.currentTimeMillis() + ".mp4"));
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(PermissionRequest request) {
@@ -125,6 +198,33 @@ public class MainActivity extends Activity {
             }
         });
         web.loadUrl(HOME);
+    }
+
+    /** La voz del teléfono en español, de América si la hay; si no está instalada, la profe solo escribe */
+    private void startVoice() {
+        voice = new TextToSpeech(this, status -> main.post(() -> {
+            if (status != TextToSpeech.SUCCESS || voice == null) return;
+            for (Locale l : new Locale[] { new Locale("es", "CO"), new Locale("es", "US"), new Locale("es", "MX"), new Locale("es") }) {
+                if (voice.setLanguage(l) >= TextToSpeech.LANG_AVAILABLE) { voiceReady = true; break; }
+            }
+            if (voiceReady) web.evaluateJavascript("window.Acoustic && window.Acoustic.voiceReady()", null);
+        }));
+        voice.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String id) { }
+            @Override public void onDone(String id) { voiceEnded(id); }
+            @Override @SuppressWarnings("deprecation") public void onError(String id) { voiceEnded(id); }
+            @Override public void onStop(String id, boolean interrupted) { voiceEnded(id); }
+        });
+    }
+
+    private void voiceEnded(String id) {
+        main.post(() -> web.evaluateJavascript("window.Voice && window.Voice.ended(" + JSONObject.quote(id) + ")", null));
+    }
+
+    @Override
+    protected void onPause() {
+        if (voice != null) voice.stop();
+        super.onPause();
     }
 
     @Override
@@ -159,9 +259,171 @@ public class MainActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        // En la página del PC, Atrás vuelve a la práctica
+        String now = web.getUrl();
+        if (now != null && !HOST.equals(Uri.parse(now).getHost())) { web.loadUrl(HOME); return; }
         web.evaluateJavascript("window.Offline ? window.Offline.back() : false", handled -> {
             if (!"true".equals(handled)) finish();
         });
+    }
+
+    // ---------- Admin: el PC por Wi-Fi ----------
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE);
+    }
+
+    private String pcAddress() {
+        return prefs().getString(KEY_ADDRESS, "");
+    }
+
+    private boolean isPc(Uri url) {
+        String pc = pcAddress();
+        if (pc.isEmpty() || url == null || !"https".equals(url.getScheme())) return false;
+        return pc.equalsIgnoreCase(url.getHost() + ":" + url.getPort());
+    }
+
+    /** SHA-256 del certificado que presenta el PC */
+    @SuppressWarnings("deprecation")
+    private static String fingerprint(SslCertificate cert) {
+        if (cert == null) return null;
+        try {
+            byte[] der;
+            if (Build.VERSION.SDK_INT >= 29) {
+                X509Certificate x = cert.getX509Certificate();
+                if (x == null) return null;
+                der = x.getEncoded();
+            } else {
+                der = SslCertificate.saveState(cert).getByteArray("x509-certificate");
+                if (der == null) return null;
+            }
+            StringBuilder hex = new StringBuilder();
+            for (byte b : MessageDigest.getInstance("SHA-256").digest(der)) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void backHome(String message) {
+        pairing = false;
+        web.loadUrl(HOME);
+        // La página tarda un momento en cargar: el aviso se muestra cuando ya está
+        main.postDelayed(() -> web.evaluateJavascript("window.Offline && window.Offline.pcFailed("
+            + JSONObject.quote(message) + ")", null), 1500);
+    }
+
+    // ---------- Videos del PC: guardarlos en el celular ----------
+
+    /** Baja el video del PC enlazado (con su certificado y la sesión del PIN) y lo guarda en Películas/MidiToDlc */
+    private void saveFromPc(String url, String name) {
+        Uri uri = Uri.parse(url);
+        if (!isPc(uri)) {
+            tellStudio("Solo se pueden guardar videos del PC enlazado.", false);
+            return;
+        }
+        String file = UNSAFE_NAME.matcher(name == null ? "" : name).replaceAll("_").trim();
+        if (file.isEmpty()) file = "MidiToDlc " + System.currentTimeMillis();
+        if (!file.toLowerCase().endsWith(".mp4")) file += ".mp4";
+        String cookie = CookieManager.getInstance().getCookie(url);
+        String target = file;
+        tellStudio("Guardando «" + target + "» en el celular…", true);
+        new Thread(() -> {
+            try {
+                tellStudio("Listo: «" + target + "» quedó en " + download(url, cookie, target) + ".", true);
+            } catch (Exception e) {
+                Log.w(TAG, "no se pudo guardar el video", e);
+                tellStudio("No se pudo guardar el video en el celular: " + e.getMessage(), false);
+            }
+        }).start();
+    }
+
+    private String download(String url, String cookie, String file) throws Exception {
+        HttpsURLConnection conn = (HttpsURLConnection) new URL(url).openConnection();
+        try {
+            conn.setSSLSocketFactory(pinnedSsl().getSocketFactory());
+            // El nombre no se revisa: el certificado tiene que ser exactamente el del PC enlazado
+            conn.setHostnameVerifier((host, session) -> true);
+            conn.setConnectTimeout(TIMEOUT_MS);
+            conn.setReadTimeout(TIMEOUT_MS);
+            if (cookie != null) conn.setRequestProperty("Cookie", cookie);
+            int code = conn.getResponseCode();
+            if (code != 200) throw new IOException("el PC respondió " + code);
+            try (InputStream in = conn.getInputStream()) {
+                return Build.VERSION.SDK_INT >= 29 ? saveToMovies(in, file) : saveToAppMovies(in, file);
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    /** Solo acepta el certificado que el PC presentó al enlazarlo */
+    private SSLContext pinnedSsl() throws Exception {
+        String known = prefs().getString(KEY_CERT, "");
+        if (known.isEmpty()) throw new IOException("vuelve a conectar con el PC usando el PIN");
+        X509TrustManager pinned = new X509TrustManager() {
+            @Override public void checkClientTrusted(X509Certificate[] chain, String auth) throws CertificateException {
+                throw new CertificateException("no se usa");
+            }
+            @Override public void checkServerTrusted(X509Certificate[] chain, String auth) throws CertificateException {
+                if (chain == null || chain.length == 0 || !known.equals(sha256(chain[0])))
+                    throw new CertificateException("el certificado del PC cambió: vuelve a conectar con el PIN");
+            }
+            @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+        };
+        SSLContext ssl = SSLContext.getInstance("TLS");
+        ssl.init(null, new TrustManager[] { pinned }, null);
+        return ssl;
+    }
+
+    private static String sha256(X509Certificate cert) throws CertificateException {
+        try {
+            StringBuilder hex = new StringBuilder();
+            for (byte b : MessageDigest.getInstance("SHA-256").digest(cert.getEncoded())) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (Exception e) {
+            throw new CertificateException(e);
+        }
+    }
+
+    /** Android 10 o más: Películas/MidiToDlc, sin pedir permisos */
+    private String saveToMovies(InputStream in, String file) throws IOException {
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.Video.Media.DISPLAY_NAME, file);
+        v.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+        v.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/" + VIDEO_FOLDER);
+        v.put(MediaStore.Video.Media.IS_PENDING, 1);
+        Uri item = getContentResolver().insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
+        if (item == null) throw new IOException("Android no dejó crear el archivo");
+        try (OutputStream out = getContentResolver().openOutputStream(item)) {
+            if (out == null) throw new IOException("Android no dejó escribir el archivo");
+            copy(in, out);
+        } catch (IOException e) {
+            getContentResolver().delete(item, null, null);
+            throw e;
+        }
+        ContentValues done = new ContentValues();
+        done.put(MediaStore.Video.Media.IS_PENDING, 0);
+        getContentResolver().update(item, done, null, null);
+        return "Películas/" + VIDEO_FOLDER + " (también sale en la galería)";
+    }
+
+    /** Android 8 y 9: la carpeta de películas de la propia app (sin permisos) */
+    private String saveToAppMovies(InputStream in, String file) throws IOException {
+        File dir = new File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), VIDEO_FOLDER);
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("no se pudo crear la carpeta");
+        File out = new File(dir, file);
+        try (OutputStream o = new FileOutputStream(out)) {
+            copy(in, o);
+        }
+        return out.getAbsolutePath();
+    }
+
+    /** Cuenta cómo va el guardado: aviso de Android (se ve aunque la página esté en otra parte) y en la página */
+    private void tellStudio(String message, boolean ok) {
+        main.post(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+        main.post(() -> web.evaluateJavascript("window.StudioSaved && window.StudioSaved("
+            + JSONObject.quote(message) + "," + ok + ")", null));
     }
 
     // ---------- Micrófono y cámara ----------
@@ -243,7 +505,10 @@ public class MainActivity extends Activity {
         return list;
     }
 
-    /** Archivo con soporte de rangos: el audio de las pistas separadas se adelanta y atrasa sin leerlo entero */
+    /**
+     * Archivo con soporte de rangos. Se entrega siempre desde el principio: el WebView lee el pedido de rango y salta
+     * él mismo hasta el comienzo, y también pone el Content-Length. Si se recorta aquí, salta dos veces.
+     */
     private WebResourceResponse file(File f, WebResourceRequest req) throws IOException {
         if (f == null || !f.isFile()) return notFound();
         long size = f.length();
@@ -256,37 +521,10 @@ public class MainActivity extends Activity {
             long start = m.group(1).isEmpty() ? Math.max(0, size - Long.parseLong(m.group(2))) : Long.parseLong(m.group(1));
             long end = m.group(1).isEmpty() || m.group(2).isEmpty() ? size - 1 : Math.min(size - 1, Long.parseLong(m.group(2)));
             if (start > end || start >= size) return json("{}", 416);
-            RandomAccessFile raf = new RandomAccessFile(f, "r");
-            raf.seek(start);
             headers.put("Content-Range", "bytes " + start + "-" + end + "/" + size);
-            headers.put("Content-Length", String.valueOf(end - start + 1));
-            return response(mime(f.getName()), 206, new Slice(raf, end - start + 1), headers);
+            return response(mime(f.getName()), 206, new FileInputStream(f), headers);
         }
-        headers.put("Content-Length", String.valueOf(size));
         return response(mime(f.getName()), 200, new FileInputStream(f), headers);
-    }
-
-    /** Un trozo de un archivo abierto: lo que se lee para responder un pedido de rango */
-    private static final class Slice extends InputStream {
-        private final RandomAccessFile raf;
-        private long left;
-
-        Slice(RandomAccessFile raf, long length) { this.raf = raf; this.left = length; }
-
-        @Override public int read() throws IOException {
-            if (left <= 0) return -1;
-            left--;
-            return raf.read();
-        }
-
-        @Override public int read(byte[] b, int off, int len) throws IOException {
-            if (left <= 0) return -1;
-            int n = raf.read(b, off, (int) Math.min(len, left));
-            if (n > 0) left -= n;
-            return n;
-        }
-
-        @Override public void close() throws IOException { raf.close(); }
     }
 
     private static WebResourceResponse response(String mime, int status, InputStream body, Map<String, String> headers) {
@@ -408,12 +646,69 @@ public class MainActivity extends Activity {
     /** Lo que la página puede pedirle a la app */
     private final class Bridge {
         @JavascriptInterface
+        public boolean canSpeak() {
+            return voiceReady;
+        }
+
+        @JavascriptInterface
+        public void speak(String text, String id) {
+            if (!voiceReady || text == null) return;
+            voice.speak(text, TextToSpeech.QUEUE_FLUSH, null, id);
+        }
+
+        @JavascriptInterface
+        public void stopSpeaking() {
+            if (voiceReady) voice.stop();
+        }
+
+        @JavascriptInterface
         public void importPackage() {
             main.post(() -> {
                 Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 pick.addCategory(Intent.CATEGORY_OPENABLE);
                 pick.setType("*/*");
                 startActivityForResult(pick, REQUEST_IMPORT);
+            });
+        }
+
+        @JavascriptInterface
+        public String pcAddress() {
+            return MainActivity.this.pcAddress();
+        }
+
+        /** Enlaza el PC: guarda su dirección y entra con el PIN; el certificado que presente queda como el suyo */
+        @JavascriptInterface
+        public void connectPc(String address, String pin) {
+            if (address == null || pin == null) return;
+            String a = address.trim().toLowerCase();
+            if (!PC_ADDRESS.matcher(a).matches() || !PIN.matcher(pin.trim()).matches()) return;
+            String full = a.contains(":") ? a : a + ":" + PC_PORT;
+            main.post(() -> {
+                prefs().edit().putString(KEY_ADDRESS, full).remove(KEY_CERT).apply();
+                pairing = true;
+                // El PIN va en el fragmento (#): no viaja en la dirección ni queda en registros del PC
+                web.loadUrl("https://" + full + "/lan.html#pin=" + pin.trim());
+            });
+        }
+
+        /** Abre el PC ya enlazado (la sesión del PIN dura un año) */
+        @JavascriptInterface
+        public void openPc() {
+            String pc = MainActivity.this.pcAddress();
+            if (pc.isEmpty()) return;
+            main.post(() -> { pairing = false; web.loadUrl("https://" + pc + "/"); });
+        }
+
+        @JavascriptInterface
+        public void saveVideo(String url, String name) {
+            main.post(() -> saveFromPc(url, name));
+        }
+
+        @JavascriptInterface
+        public void forgetPc() {
+            main.post(() -> {
+                prefs().edit().clear().apply();
+                CookieManager.getInstance().removeAllCookies(null);
             });
         }
 

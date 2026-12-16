@@ -50,6 +50,18 @@ En **Audio** elige la entrada de tu instrumento. Lo que suena en la página (can
 
 **Canciones de Rocksmith (.psarc)**: al abrirlas se guardan la cuerda y el traste originales de cada nota, así la práctica muestra las mismas posiciones que el juego (vuelve a abrir desde «Buscar en mis canciones de Rocksmith» las que abriste antes). La biblioteca muestra el álbum y el año para distinguir versiones.
 
+## Guitarra acústica (para empezar)
+
+El botón **🎸 Guitarra acústica**, junto a **Aprende la canción** (y en la hoja de cada canción en el celular), abre la letra con los acordes encima, al estilo de las apps para principiantes. La guía una profe que habla, en tres pasos:
+
+1. **Afinar**: cuerda por cuerda, con el micrófono.
+2. **Aprender los acordes**: el dibujo con los dedos, cómo se pone cada uno y cómo suena. Con el micrófono cuenta tres rasgueos buenos, y si algo falla dice qué cuerda revisar o con qué acorde lo confundiste.
+3. **Tocar la canción**: el acorde que suena va resaltado, con un punto por cada golpe que le queda. La velocidad va del 40 al 125 %. **Esperarme** detiene la canción hasta que suene el acorde y **Decir los acordes** los anuncia antes del cambio. Al terminar dice cuántos salieron, cuál se escapa, en qué cambio llegas tarde y a qué velocidad seguir.
+
+**Simplificado** usa solo acordes mayores y menores, sin los que casi no suenan; **Intermedio** agrega séptimas. Los acordes se calculan con las notas de las pistas: si uno no es, cámbialo en **Aprender los acordes** y cambia en toda la canción. **Usar cejilla** elige el traste en el que quedan más fáciles. La profe no es un chat ni usa internet: sus consejos salen de lo que oye el micrófono. Usa audífonos, para que oiga la guitarra y no la canción.
+
+La voz es la del equipo: en el PC, la de Windows o la del navegador; en la app Android, la del teléfono (hay que volver a armarla con `android\build.ps1`). Sin voz en español, la profe escribe.
+
 ## Aprende la canción
 Al pulsar **Empezar** con micrófono pasas primero por el afinador del instrumento elegido: toca cada cuerda al aire hasta que quede en verde y luego pulsa **Empezar la canción**. Si no lo necesitas, desmarca **Pasar por el afinador antes de empezar**.
 
@@ -90,6 +102,8 @@ Para jugar:
 - **Dificultad:** los niveles 1 a 4 muestran solo parte de las notas, empezando por las más fuertes de cada compás. **Adaptable** empieza en el nivel 1 y, cada 4 compases, agrega notas si sacas 90% o más, o las quita si bajas de 50%. Los cambios se ven la próxima vez que pases por esa parte. Los niveles los genera la app, así que a veces pueden sonar raros frente a la canción.
 
 En **Ajustes** están la entrada, la **Latencia** y el **Margen** (Estricto 100 ms, Normal 150 ms, Amplio 220 ms), que dice cuánto antes o después todavía cuenta como acierto.
+
+**Con un teclado MIDI** (si no tienes guitarra ni bajo a mano): conéctalo por USB y en **Con qué vas a tocar** elige *Teclado MIDI*. La primera vez el navegador pide permiso. Suena con el instrumento que practicas, o con el que elijas en **Sonido del teclado**, y se abre la vista **Piano**: las notas caen sobre las 25 teclas de tu teclado, con la que toca ahora en amarillo, la correcta en verde y la equivocada en rojo. En **Vista** puedes volver a *Juego*, donde cada ficha dice la nota en vez del traste. La nota vale en cualquier octava, así que alcanza uno de 25 teclas; en los acordes basta con tres de cada cuatro notas distintas. La primera vez pide tocar la tecla de más a la izquierda, para que las teclas de la pantalla sean las tuyas (**Ajustar mi teclado** lo repite, y también corrige un teclado con *Transpose*: si una tecla blanca enciende una negra, úsalo). Con **Octava − / +** eliges qué parte de la canción queda en tus teclas, y se recuerda por canción e instrumento. El sonido se elige por canción: bajo eléctrico, con púa, slap, o de sintetizador digital (años 80) y analógico. En los de bajo suena una nota a la vez, y cada uno trae su respuesta a la fuerza. El volumen está en la barra de abajo (**Teclado**), y también lo mueve una perilla del teclado que mande el control 7. En **Ajustes** también se ve el **Retraso del sonido**: casi todo lo pone la salida de audio, así que si se nota, baja el búfer de la interfaz o prueba otra salida. Funciona en Chrome y Edge del PC. Si no responde, cierra los otros programas que usen el teclado: en Windows suele poder usarlo solo uno a la vez.
 
 Límites: el micrófono oye la nota pero no la cuerda, así que tocarla en otra cuerda también cuenta como acierto. La misma nota en otra octava también cuenta, y en un power chord tocar solo la nota grave puede pasar por el acorde. Los acordes exigen al menos tres cuartas partes de sus notas distintas.
 

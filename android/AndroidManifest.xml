@@ -4,12 +4,21 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.miditodlc.practica">
 
+    <!-- Admin · PC: abrir la página del PC por Wi-Fi (sin esto el WebView falla con ERR_CACHE_MISS) -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- El bajo entra por la interfaz USB como micrófono; la cámara es para grabarse -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- Desde Android 11 hay que declarar que se usa la voz del teléfono -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <application
         android:label="MidiToDlc Práctica"

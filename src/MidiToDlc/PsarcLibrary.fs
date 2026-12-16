@@ -38,7 +38,7 @@ type ScanState =
       Total: int
       Error: string }
 
-let private rocksmithFolder = @"C:\Rocksmith 2014 Edition - Remastered"
+let private rocksmithFolder = DlcBuilder.rocksmithFolder
 // Con otro nombre cuando cambia lo que se guarda de cada canción, para que se vuelva a leer
 let private indexPath = Path.Combine(Library.root, "psarc-indice-3.json")
 let private scanThreads = 4

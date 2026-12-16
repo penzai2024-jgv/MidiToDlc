@@ -8,10 +8,12 @@ import android.os.Binder;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.util.Log;
 
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.zip.ZipFile;
 
 /**
  * Por aquí entra un paquete .mtd desde el PC: «adb exec-in content write --uri content://com.miditodlc.practica.inbox/x.mtd».
@@ -49,11 +51,22 @@ public class InboxProvider extends ContentProvider {
                 ParcelFileDescriptor.MODE_WRITE_ONLY | ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_TRUNCATE,
                 new Handler(Looper.getMainLooper()),
                 error -> {
-                    if (error == null && part.renameTo(done)) MainActivity.inboxChanged();
+                    // A veces adb se va antes de avisar el cierre y llega un error aunque todo se escribió: manda el archivo
+                    if (error != null) Log.w("MidiToDlc", "cierre del paquete: " + error);
+                    if (complete(part) && part.renameTo(done)) MainActivity.inboxChanged();
                     else part.delete();
                 });
         } catch (IOException e) {
             throw new FileNotFoundException(e.getMessage());
+        }
+    }
+
+    /** El índice de un zip va al final: si se puede leer, el paquete llegó entero */
+    private static boolean complete(File f) {
+        try (ZipFile zip = new ZipFile(f)) {
+            return zip.getEntry("song.json") != null;
+        } catch (IOException e) {
+            return false;
         }
     }
 
