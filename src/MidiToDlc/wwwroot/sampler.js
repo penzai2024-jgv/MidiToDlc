@@ -14,12 +14,18 @@ window.Sampler = (() => {
   /* Con qué instrumento pueden sonar las notas: el más parecido al de la canción ayuda a comparar de oído.
      program/bank: sonido del banco MuseScore General; controls: controladores MIDI que le cambian el color
      (74 brillo, 75 caída, 72 relajación; 64 es lo normal). Lo usan el editor de notas y el Estudio de videos. */
+  /* live: cómo responde al tocarlo con un teclado MIDI. mono: una nota corta la anterior, como en un bajo;
+     velocity: la fuerza más suave y la más dura (cerca entre sí = parejo; iguales = siempre la misma) */
+  const FINGERS = { mono: true, velocity: [64, 120], hint: "Responde a la fuerza con que tocas. Una nota a la vez." };
   const SOUNDS = {
     bass: [
-      { id: "bass-finger", label: "Bajo eléctrico", program: 33 },
-      { id: "bass-pick", label: "Bajo con púa", program: 34 },
-      { id: "bass-fretless", label: "Bajo sin trastes", program: 35 },
-      { id: "bass-acoustic", label: "Bajo acústico", program: 32 },
+      { id: "bass-finger", label: "Bajo eléctrico", program: 33, live: FINGERS },
+      { id: "bass-pick", label: "Bajo con púa", program: 34, live: { mono: true, velocity: [96, 118], hint: "Volumen parejo, para rock y punk de corcheas seguidas. Una nota a la vez." } },
+      { id: "bass-slap", label: "Bajo slap", program: 36, live: { mono: true, velocity: [70, 124], hint: "Golpe de pulgar, para funk: suelta la tecla rápido. Una nota a la vez." } },
+      { id: "bass-synth-80", label: "Bajo sintetizador digital (años 80)", program: 39, live: { mono: true, velocity: [112, 112], hint: "Corto y brillante, con todas las notas a la misma fuerza, como en Take On Me. Una nota a la vez." } },
+      { id: "bass-synth-analog", label: "Bajo sintetizador analógico (grave y redondo)", program: 38, controls: { 74: 48 }, live: { mono: true, velocity: [92, 118], hint: "Oscuro y redondo, al estilo Moog, para disco y electrónica. Una nota a la vez." } },
+      { id: "bass-fretless", label: "Bajo sin trastes", program: 35, live: FINGERS },
+      { id: "bass-acoustic", label: "Bajo acústico", program: 32, live: FINGERS },
       // El banco no trae ukelele bajo: es el bajo acústico más opaco y con menos sustain, como suenan las cuerdas de goma
       { id: "bass-uke", label: "Ukelele bajo", program: 32, controls: { 74: 22, 75: 40, 72: 34 } },
       { id: "upright-pizz", label: "Contrabajo (pizzicato)", program: 45, bank: 50 },
@@ -42,10 +48,26 @@ window.Sampler = (() => {
       { id: "pad", label: "Colchón de sintetizador", program: 89 },
       { id: "synth-lead", label: "Sintetizador", program: 81 },
       { id: "choir", label: "Coro", program: 52 },
+      { id: "voice-ooh", label: "Voz (uuh)", program: 53 },
+      { id: "voice-synth", label: "Voz sintética", program: 54 },
       { id: "flute", label: "Flauta", program: 73 },
       { id: "sax", label: "Saxo", program: 65 },
     ],
+    /* Batería (la acústica estándar es la que suena sin elegir nada): kit es el juego de batería del banco (programa en el banco de percusión); map cambia cada tambor
+       (36 bombo, 38 caja, 42 platillo cerrado) por otro instrumento de percusión General MIDI.
+       El banco no trae cajón: su bajo es la conga grave y su golpe seco la conga aguda apagada. */
+    drums: [
+      { id: "kit-room", label: "Batería acústica de sala", kit: 8 },
+      { id: "kit-brush", label: "Batería con escobillas (suave)", kit: 40 },
+      { id: "kit-jazz", label: "Batería de jazz", kit: 32 },
+      { id: "kit-power", label: "Batería de rock (potente)", kit: 16 },
+      { id: "kit-electronic", label: "Batería eléctrica", kit: 24 },
+      { id: "kit-808", label: "Caja de ritmos 808", kit: 25 },
+      { id: "kit-cajon", label: "Cajón peruano", kit: 0, map: { 35: 64, 36: 64, 38: 62, 40: 62, 42: 82, 44: 82, 46: 82 } },
+      { id: "kit-congas", label: "Congas y bongós", kit: 0, map: { 35: 64, 36: 64, 38: 63, 40: 63, 42: 60, 44: 60, 46: 61 } },
+    ],
   };
+  const drumNote = (track, pitch) => track.drumMap?.[pitch] ?? pitch;
 
   let synth = null;
   let loading = null;
@@ -65,7 +87,10 @@ window.Sampler = (() => {
   function configureChannel(target, channel, track, volume) {
     target.midiChannels[channel].setDrums(track.drum);
     if (volume != null) target.controllerChange(channel, VOLUME_CC, volume);
-    if (track.drum) return;
+    if (track.drum) {
+      if (track.kit != null) target.programChange(channel, track.kit);
+      return;
+    }
     target.controllerChange(channel, BANK_SELECT_CC, track.bank || 0);
     target.programChange(channel, programOf(track));
     // Color del sonido (brillo, caída, relajación): lo normal salvo que la pista pida otro
@@ -135,8 +160,9 @@ window.Sampler = (() => {
 
   function note(track, at, durS, pitch, velocity) {
     const channel = channels.get(track) + group * CHANNELS;
-    synth.noteOn(channel, pitch, Math.round(velocity), { time: at });
-    synth.noteOff(channel, pitch, { time: at + durS });
+    const key = drumNote(track, pitch);
+    synth.noteOn(channel, key, Math.round(velocity), { time: at });
+    synth.noteOff(channel, key, { time: at + durS });
   }
 
   function setAudible(track, on) {
@@ -171,9 +197,9 @@ window.Sampler = (() => {
       parts.slice(0, CHANNELS).forEach(({ track, volume, notes }, channel) => {
         configureChannel(offline, channel, track, volume);
         notes.forEach(([t, dur, pitch, velocity]) => {
-          const at = Math.max(t, begin);
-          offline.noteOn(channel, pitch, Math.round(velocity), { time: at });
-          offline.noteOff(channel, pitch, { time: at + dur });
+          const at = Math.max(t, begin), key = drumNote(track, pitch);
+          offline.noteOn(channel, key, Math.round(velocity), { time: at });
+          offline.noteOff(channel, key, { time: at + dur });
         });
       });
       await offline.getSnapshot();   // ida y vuelta: todo lo programado ya llegó
@@ -186,5 +212,19 @@ window.Sampler = (() => {
     return buffer;
   }
 
-  return { load, setOutput, setTracks, has, note, setAudible, silence, renderOffline, SOUNDS };
+  /* Un sintetizador aparte para tocar en vivo: no depende del volumen ni de los cortes de las pistas de la canción */
+  async function createLive(ctx, out) {
+    const bank = await bankCopy();
+    await ctx.audioWorklet.addModule(PROCESSOR_URL);
+    const live = new SpessaSynthLib.WorkletSynthesizer(ctx);
+    await live.isReady;
+    await live.soundBankManager.addSoundBank(bank, "main");
+    await live.isReady;
+    live.setSystemParameter("gain", OUTPUT_GAIN);
+    live.connect(out);
+    return live;
+  }
+  const configureLive = (live, sound) => configureChannel(live, 0, sound, VOLUME_ON);
+
+  return { createLive, configureLive, load, setOutput, setTracks, has, note, setAudible, silence, renderOffline, SOUNDS };
 })();

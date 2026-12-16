@@ -16,6 +16,12 @@ window.Recorder = (() => {
   const FPS = 30;
   const HORIZONTAL = { w: 1920, h: 1080 };
   const VERTICAL = { w: 1080, h: 1920 };
+  // El celular no da abasto con 1080p (cámara + juego + mezcla a la vez): graba en 720p, que en redes se ve bien
+  const PHONE_HORIZONTAL = { w: 1280, h: 720 };
+  const PHONE_VERTICAL = { w: 720, h: 1280 };
+  const PHONE_VIDEO_BITS = 6000000;
+  const onPhone = () => matchMedia("(pointer: coarse)").matches;
+  const videoBits = () => onPhone() ? PHONE_VIDEO_BITS : VIDEO_BITS;
   const CHUNK_MS = 1000;
   const CLEAN_AUDIO = { channelCount: { ideal: 2 }, echoCancellation: false, noiseSuppression: false, autoGainControl: false };
   const CLIP = 0.98;
@@ -69,8 +75,24 @@ window.Recorder = (() => {
       box.replaceChildren(...found, ...extra);
       if ([...box.options].some(o => o.value === selected)) box.value = selected;
     };
+    // En el celular se graba con su propia cámara: frontal o trasera. «Celular por USB» y «Lo que suena en el PC» son del PC
+    if (TOUCH.matches) {
+      const box = $("lnRecCamera"), selected = box.value || FRONT;
+      box.replaceChildren(new Option("Cámara frontal", FRONT), new Option("Cámara trasera", BACK));
+      box.value = selected === BACK ? BACK : FRONT;
+      fill($("lnRecAudio"), "audioinput", "Micrófono");
+      return;
+    }
     fill($("lnRecCamera"), "videoinput", "Cámara", [new Option("Celular: grabas con su cámara y luego lo importas", PHONE)]);
     fill($("lnRecAudio"), "audioinput", "Entrada", [new Option("Lo que suena en el PC", SYSTEM_AUDIO)]);
+  }
+
+  /* La cámara pedida: en el celular por su lado (frontal/trasera), en el PC por el aparato elegido */
+  const FRONT = "front", BACK = "back";
+  function cameraWanted(device) {
+    if (device === FRONT) return { facingMode: "user" };
+    if (device === BACK) return { facingMode: { ideal: "environment" } };
+    return { deviceId: device ? { exact: device } : undefined };
   }
 
   /* Windows solo entrega el sonido del PC al compartir la pantalla; la imagen de esa pantalla no se usa */
@@ -314,6 +336,8 @@ window.Recorder = (() => {
   }
 
   function pushFrame() {
+    // En el celular el video armado solo hace falta al grabar o probar; antes basta con la vista previa
+    if (onPhone() && !isRecording()) return;
     drawComposite();
     videoTrack?.requestFrame?.();
     lastFrameAt = performance.now();
@@ -348,10 +372,10 @@ window.Recorder = (() => {
     syncOverlayUi();
     const isVertical = $("lnRecFormat").value === "vertical";
     const cam = $("lnCam");
-    if (isVertical && cam.videoWidth && cam.videoHeight < 1440) say("La cámara da " + cam.videoHeight + "p: en vertical el video se agranda y pierde nitidez.");
+    if (!onPhone() && isVertical && cam.videoWidth && cam.videoHeight < 1440) say("La cámara da " + cam.videoHeight + "p: en vertical el video se agranda y pierde nitidez.");
     $("lnCam").classList.toggle("vertical", isVertical);
     if (!phone && !isVertical && overlay() === "none" && !withLyrics()) { composite = null; return; }
-    const size = isVertical ? VERTICAL : HORIZONTAL;
+    const size = onPhone() ? (isVertical ? PHONE_VERTICAL : PHONE_HORIZONTAL) : (isVertical ? VERTICAL : HORIZONTAL);
     composite = document.createElement("canvas");
     composite.width = size.w;
     composite.height = size.h;
@@ -366,6 +390,8 @@ window.Recorder = (() => {
     $("lnRecTest").disabled = testing;
     if (!on) $("lnRecTestBox").hidden = true;
     $("lnCamBox").hidden = !on || Boolean(phone);
+    $("lnRecPreview").hidden = !on || Boolean(phone);
+    if (!on) $("lnRecPreview").srcObject = null;
     $("lnRecMeters").hidden = !on || !mix;
     $("lnRecWave").hidden = !on || !mix;
     $("lnRecSoundRow").hidden = !phoneMode();
@@ -416,7 +442,11 @@ window.Recorder = (() => {
   }
 
   function deviceError(e) {
-    if (e.name === "NotAllowedError") return "El navegador no tiene permiso. Puedes dárselo en el candado de la barra de direcciones.";
+    if (e.name === "NotAllowedError") {
+      if (document.documentElement.classList.contains("offline-app")) return "Sin permiso para la cámara o el micrófono. Dáselo en Ajustes del celular › Apps › MidiToDlc Práctica › Permisos.";
+      if (TOUCH.matches) return "Sin permiso para la cámara o el micrófono. Toca el candado junto a la dirección › Permisos.";
+      return "El navegador no tiene permiso. Puedes dárselo en el candado de la barra de direcciones.";
+    }
     if (e.name === "NotFoundError") return "No encontré esa cámara o esa entrada de audio.";
     if (e.name === "NotReadableError") return "Otro programa está usando la cámara o la entrada de audio. Ciérralo e intenta de nuevo.";
     return e.message;
@@ -505,8 +535,10 @@ window.Recorder = (() => {
       const device = $("lnRecCamera").value;
       // En vertical se recorta el centro: se pide más resolución para no agrandar
       const big = $("lnRecFormat").value === "vertical";
+      // Celular: 720p (con el celular parado, Android ya la entrega vertical); en el PC, 1080p o 4K para recortar
+      const size = onPhone() ? { w: 1280, h: 720 } : big ? { w: 3840, h: 2160 } : { w: 1920, h: 1080 };
       camera = await navigator.mediaDevices.getUserMedia({
-        video: { deviceId: device ? { exact: device } : undefined, width: { ideal: big ? 3840 : 1920 }, height: { ideal: big ? 2160 : 1080 }, frameRate: { ideal: FPS } },
+        video: { ...cameraWanted(device), width: { ideal: size.w }, height: { ideal: size.h }, frameRate: { ideal: FPS } },
       });
       audio = await openAudio();
       camera.getTracks().concat(audio.getTracks()).forEach(track => {
@@ -514,6 +546,9 @@ window.Recorder = (() => {
       });
       $("lnCam").srcObject = camera;
       await $("lnCam").play();
+      // Celular: la vista previa dentro del asistente de grabar, para encuadrarse
+      $("lnRecPreview").srcObject = camera;
+      $("lnRecPreview").play().catch(() => {});
       applyFormat();
       startMix();
       if ($("lnRecAudio").value !== SYSTEM_AUDIO && window.AudioInput.isMono(audio)) say(window.AudioInput.monoNotice(audio));
@@ -535,12 +570,54 @@ window.Recorder = (() => {
   }
 
   function save(chunks, type) {
+    const blob = new Blob(chunks, { type });
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob(chunks, { type }));
+    link.href = URL.createObjectURL(blob);
     link.download = fileName();
     link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     say(`Video guardado en tu carpeta de descargas: ${link.download}`);
+    // En el celular se muestra el video recién grabado; su enlace vive mientras esa pantalla esté abierta
+    if (TOUCH.matches) showDone(link.href, blob, link.download, (performance.now() - startedAt) / 1000);
+    else setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  }
+
+  /* ---------- Video listo (celular): verlo, compartirlo o grabar otra toma ---------- */
+  const TOUCH = matchMedia("(pointer: coarse)");
+  let doneUrl = null, doneFile = null;
+
+  function showDone(url, blob, name, seconds) {
+    doneUrl = url;
+    doneFile = new File([blob], name, { type: blob.type });
+    $("lnRecDoneVideo").src = url;
+    $("lnRecDoneTime").textContent = clock(seconds);
+    $("lnRecDoneFormat").textContent = ($("lnRecFormat").selectedOptions[0]?.textContent || "").split(" · ")[0];
+    $("lnRecDoneSaved").textContent = `Guardado en Descargas: ${name}`;
+    $("lnRecDoneShare").hidden = !navigator.canShare?.({ files: [doneFile] });
+    $("lnRecDone").hidden = false;
+    $("lnRecDoneAgain").focus();
+  }
+
+  function hideDone() {
+    $("lnRecDone").hidden = true;
+    $("lnRecDoneVideo").pause();
+    $("lnRecDoneVideo").removeAttribute("src");
+    $("lnRecDoneVideo").load();
+    if (doneUrl) URL.revokeObjectURL(doneUrl);
+    doneUrl = null; doneFile = null;
+  }
+
+  async function shareDone() {
+    try {
+      await navigator.share({ files: [doneFile], title: doneFile.name });
+    } catch (e) {
+      if (e?.name !== "AbortError") $("lnRecDoneSaved").textContent = "No se pudo compartir. El video sigue en Descargas.";
+    }
+  }
+
+  function bindDone() {
+    $("lnRecDoneClose").addEventListener("click", hideDone);
+    $("lnRecDoneShare").addEventListener("click", shareDone);
+    $("lnRecDoneAgain").addEventListener("click", () => { hideDone(); window.Learn.openRecorder(3); });
   }
 
   /* La capa se guarda en el programa; el video final sale al importar el del celular */
@@ -880,9 +957,9 @@ window.Recorder = (() => {
     const stream = new MediaStream([...video, ...mix.out.stream.getAudioTracks()]);
     const chunks = [];
     try {
-      recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: VIDEO_BITS, audioBitsPerSecond: AUDIO_BITS });
+      recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: videoBits(), audioBitsPerSecond: AUDIO_BITS });
     } catch {
-      recorder = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported(MP4_FALLBACK) ? MP4_FALLBACK : "video/mp4", videoBitsPerSecond: VIDEO_BITS, audioBitsPerSecond: AUDIO_BITS });
+      recorder = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported(MP4_FALLBACK) ? MP4_FALLBACK : "video/mp4", videoBitsPerSecond: videoBits(), audioBitsPerSecond: AUDIO_BITS });
     }
     recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     recorder.onstop = () => {
@@ -942,6 +1019,7 @@ window.Recorder = (() => {
   }
 
   function init() {
+    bindDone();
     $("lnRecBox").addEventListener("toggle", () => {
       if ($("lnRecBox").open) fillDevices().catch(() => {});
     });
@@ -992,5 +1070,5 @@ window.Recorder = (() => {
 
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
 
-  return { shutdown, turnOn, isOn };
+  return { shutdown, turnOn, isOn, hideDone };
 })();

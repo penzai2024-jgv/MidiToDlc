@@ -2,7 +2,8 @@
 # javac + d8 + aapt2 + zipalign + apksigner, con el JDK y el SDK en %LOCALAPPDATA%\MidiToDlc-android.
 #   .\android\build.ps1            deja el APK en android\build\MidiToDlc-Practica.apk
 #   .\android\build.ps1 -Install   además lo instala en el celular conectado por USB
-param([switch]$Install)
+#   .\android\build.ps1 -Debug     versión de prueba, que se puede inspeccionar desde el PC
+param([switch]$Install, [switch]$Debug)
 $ErrorActionPreference = "Stop"
 
 $here = $PSScriptRoot
@@ -32,6 +33,7 @@ $www = Join-Path $repo "src\MidiToDlc\wwwroot"
 Copy-Item "$www\*" "$out\assets\www" -Recurse
 Remove-Item "$out\assets\www\customsforge.user.js", "$out\assets\www\lan.html", "$out\assets\www\phone-link.js" -ErrorAction SilentlyContinue
 $dotnet = Join-Path $env:LOCALAPPDATA "Microsoft\dotnet\dotnet.exe"
+if (-not (Test-Path $dotnet)) { $dotnet = (Get-Command dotnet -ErrorAction Stop).Source }
 $dll = Join-Path $repo "src\MidiToDlc\bin\Release\net10.0\win-x64\MidiToDlc.dll"
 if (-not (Test-Path $dll)) { throw "Compila primero MidiToDlc (dotnet build -c Release -r win-x64)" }
 $status = & $dotnet $dll estado-celular
@@ -40,9 +42,10 @@ if ($LASTEXITCODE -ne 0) { throw "No se pudo leer el estado de MidiToDlc" }
 
 Write-Host "2/7 Recursos"
 Invoke-Tool "$bt\aapt2.exe" @("compile", "--dir", "$here\res", "-o", "$out\res.zip")
-Invoke-Tool "$bt\aapt2.exe" @("link", "-o", "$out\base.apk", "-I", $androidJar, "--manifest", "$here\AndroidManifest.xml",
+$debugArgs = if ($Debug) { @("--debug-mode") } else { @() }
+Invoke-Tool "$bt\aapt2.exe" (@("link", "-o", "$out\base.apk", "-I", $androidJar, "--manifest", "$here\AndroidManifest.xml",
     "--min-sdk-version", "26", "--target-sdk-version", "35", "--version-code", "1", "--version-name", "1.0",
-    "$out\res.zip")
+    "$out\res.zip") + $debugArgs)
 
 Write-Host "3/7 Java"
 $sources = Get-ChildItem "$here\src" -Recurse -Filter *.java | ForEach-Object FullName

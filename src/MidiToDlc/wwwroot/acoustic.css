@@ -1,0 +1,125 @@
+/* "Guitarra acústica": primero el celular; en pantallas anchas el dibujo va al lado de la letra */
+.ac { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; background: var(--ground); color: var(--ink); font-family: var(--ui); }
+.ac[hidden], .ac [hidden] { display: none !important; }
+.ac button { min-height: 44px; }
+.ac h2, .ac h3, .ac h3 small, .ac .btn { text-transform: none; letter-spacing: 0; }
+.ac-head { display: flex; align-items: center; gap: 10px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; border-bottom: 1px solid var(--line); }
+.ac-head > div { flex: 1; min-width: 0; }
+.ac-head h2, .ac-head p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-head h2 { font: 700 19px/1.25 var(--display); }
+.ac-head p { font-size: 13px; color: var(--ink-2); }
+.ac-plain { flex: none; min-width: 44px; padding: 0 12px; font: 600 14px var(--ui); color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 22px; cursor: pointer; }
+.ac-plain[aria-pressed="true"] { border-color: var(--go); color: var(--go); }
+#acBack { font-size: 18px; }
+
+.ac-coach { display: flex; align-items: flex-start; gap: 12px; width: min(920px, 100% - 24px); margin: 10px auto; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.ac-coach > span { font-size: 28px; line-height: 1.2; }
+.ac-coach p { flex: 1; margin: 0; min-height: 2.8em; max-height: 7em; overflow: auto; font-size: 15.5px; line-height: 1.4; }
+
+.ac-screen { flex: 1; min-height: 0; overflow: auto; width: min(920px, 100%); margin: 0 auto; padding: 4px 16px calc(20px + env(safe-area-inset-bottom)); }
+.ac-levels { display: flex; width: fit-content; margin: 4px auto 16px; padding: 3px; background: var(--panel-2); border-radius: 26px; }
+.ac-levels button { padding: 0 20px; font: 600 15px var(--ui); color: var(--ink-2); background: none; border: 0; border-radius: 23px; cursor: pointer; }
+.ac-levels button[aria-pressed="true"] { background: var(--ink); color: var(--ground); }
+.ac-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 18px; margin-bottom: 14px; }
+.ac-summary b { font: 700 24px var(--display); }
+.ac-summary label { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; color: var(--ink-2); }
+.ac-steps { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.ac-steps button { display: grid; grid-template-columns: 44px 1fr 24px; align-items: center; gap: 2px 14px; width: 100%; padding: 14px; text-align: left; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; cursor: pointer; }
+.ac-steps button:hover { border-color: var(--ink-3); }
+.ac-steps button > i { grid-row: span 2; display: grid; place-items: center; width: 44px; height: 44px; font: 700 20px var(--display); color: var(--go); border: 2px solid var(--go); border-radius: 50%; }
+.ac-steps b { font-size: 17px; }
+.ac-steps small { grid-column: 2; font-size: 13.5px; color: var(--ink-2); }
+.ac-steps button::after { content: "›"; grid-area: 1 / 3 / 3; font-size: 24px; color: var(--ink-3); }
+.ac-steps button[data-done="true"] > i { background: var(--ok); border-color: var(--ok); color: #08130c; }
+.ac-steps button[data-done="true"]::after { content: "✓"; color: var(--ok); }
+.ac-mic { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; width: min(920px, 100%); margin: 0 auto; padding: 0 16px 10px; font-size: 13px; color: var(--ink-2); }
+.ac-mic select { min-height: 44px; max-width: 240px; }
+.ac-mic span { flex: 1; min-width: 200px; }
+
+#ac-tune { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; }
+#ac-tune > b { font: 700 40px var(--display); }
+#ac-tune > p { margin: 0; font-size: 18px; min-height: 1.4em; }
+.ac-needle { position: relative; width: min(420px, 100%); height: 26px; background: linear-gradient(90deg, transparent calc(50% - 8%), rgb(82 212 126 / .28) 0 calc(50% + 8%), transparent 0), var(--panel-2); border-radius: 13px; }
+.ac-needle::after { content: ""; position: absolute; top: -5px; bottom: -5px; left: calc(50% + var(--cents, 0) * 1%); width: 6px; margin-left: -3px; background: var(--s3); border-radius: 3px; }
+.ac-needle[data-state="ok"]::after { background: var(--ok); }
+.ac-needle[data-state="idle"]::after { opacity: .25; }
+.ac-strings { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ac-strings li { padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--ink-2); }
+.ac-strings .current { border-color: var(--s3); color: var(--ink); }
+.ac-strings .done { border-color: var(--ok); color: var(--ok); }
+
+.ac-tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; }
+.ac-tabs button { flex: none; min-width: 56px; font: 700 17px var(--display); color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 22px; cursor: pointer; }
+.ac-tabs button.done { border-color: var(--ok); color: var(--ok); }
+.ac-tabs button[aria-pressed="true"] { background: var(--ink); color: var(--ground); border-color: var(--ink); }
+.ac-lesson { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 28px; }
+#acDiagram svg { width: min(44vw, 230px); display: block; }
+.ac-lesson h3 { margin: 0; font: 700 46px/1 var(--display); }
+.ac-lesson h3 small { display: block; margin-top: 4px; font: 500 16px var(--ui); color: var(--ink-2); }
+.ac-lesson ol { margin: 12px 0; padding-left: 20px; font-size: 15.5px; line-height: 1.5; }
+.ac-good { display: flex; gap: 10px; }
+.ac-good i { width: 24px; height: 24px; border: 2px solid var(--line-strong); border-radius: 50%; }
+.ac-good i.on { background: var(--ok); border-color: var(--ok); }
+.ac-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
+.ac-actions .btn { min-height: 48px; }
+.ac-edit { font-size: 13.5px; color: var(--ink-2); }
+.ac-edit summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.ac-edit select { min-height: 44px; }
+
+.ac-diagram .fret, .ac-diagram .string { stroke: var(--ink-3); } .ac-diagram .fret { stroke-width: 1.5; }
+.ac-diagram .nut { stroke: var(--ink); stroke-width: 6; }
+.ac-diagram circle { fill: var(--go); } .ac-diagram .bar { stroke: var(--go); stroke-width: 20; stroke-linecap: round; }
+.ac-diagram text { font: 700 14px var(--ui); fill: var(--ink-2); text-anchor: middle; }
+.ac-diagram .finger { fill: var(--go-ink); } .ac-diagram .mute { fill: var(--bad); }
+
+#ac-play { display: grid; grid-template: "side sheet" 1fr "bar bar" auto / 200px 1fr; gap: 0 18px; width: min(1180px, 100%); padding: 0 16px; overflow: hidden; }
+.ac-side { grid-area: side; display: flex; flex-direction: column; gap: 14px; padding: 6px 0; overflow: auto; }
+.ac-shape { display: grid; justify-items: center; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.ac-shape b { font: 700 30px/1 var(--display); } .ac-shape span { font-size: 12.5px; color: var(--ink-3); }
+.ac-shape svg { width: 150px; } #acNext svg { width: 100px; } #acNext b { font-size: 20px; }
+#acNow { border-color: var(--go); }
+.ac-scroll { grid-area: sheet; position: relative; min-height: 0; overflow: auto; padding: 4px 4px 40vh; }
+.ac-sections { position: sticky; top: -4px; z-index: 1; display: flex; gap: 6px; overflow-x: auto; padding: 6px 0; background: var(--ground); scrollbar-width: none; }
+.ac-sections button { flex: none; padding: 0 12px; font: 600 13px var(--ui); color: var(--ink-2); background: var(--panel); border: 1px solid var(--line); border-radius: 22px; cursor: pointer; }
+.ac-sections button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink-2); }
+.ac-sheet h4 { width: fit-content; margin: 18px 0 8px; padding: 4px 10px; font: 600 13px var(--ui); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-2); background: var(--panel-2); border-radius: 6px; }
+.ac-row { padding: 4px 0 12px; line-height: 1; cursor: pointer; }
+.ac-row.chords { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.ac-piece { display: inline-block; vertical-align: bottom; white-space: pre; }
+.ac-piece.has { min-width: 46px; }
+.ac-piece b { display: inline-block; margin-left: -8px; padding: 4px 8px; font: 700 19px/1 var(--ui); border-radius: 14px; }
+.ac-piece.now b { background: var(--ink); color: var(--ground); }
+.ac-piece.hit b { color: var(--ok); } .ac-piece.miss b { color: var(--bad); }
+.ac-piece.now.hit b { background: var(--ok); color: #08130c; }
+.ac-dots { display: flex; gap: 4px; height: 6px; margin: 3px 0 5px; }
+.ac-dots u { width: 5px; height: 5px; background: var(--ink-2); border-radius: 50%; } .ac-dots u.gone, .ac-dots.gone u { opacity: .2; }
+.ac-text { font-size: 21px; line-height: 1.25; color: var(--ink-3); } .ac-piece.sung .ac-text { color: var(--ink); }
+.ac-bar { grid-area: bar; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 10px 0 calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--ground); }
+.ac-bar .btn { flex: none; width: auto; min-width: 120px; min-height: 48px; }
+.ac-rate { flex: 1 1 200px; display: flex; align-items: center; gap: 10px; font-size: 14px; } .ac-rate input { flex: 1; min-width: 0; min-height: 44px; }
+.ac-rate b, #acScore { min-width: 48px; font-variant-numeric: tabular-nums; }
+.ac-bar label.ac-check { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; }
+.ac-result { position: absolute; inset: auto 0 0; z-index: 2; padding: 20px 20px calc(20px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line-strong); border-radius: 20px 20px 0 0; box-shadow: 0 -12px 32px rgb(0 0 0 / .5); }
+.ac-result p { width: min(760px, 100%); margin: 0 auto 14px; font-size: 18px; line-height: 1.45; } .ac-result .ac-actions { width: min(760px, 100%); margin: 0 auto; }
+
+/* Celular de pie: los dibujos arriba, en fila, y la letra ocupa el resto */
+@media (max-width: 720px) {
+  .ac-coach { margin: 8px auto; } .ac-coach p { font-size: 15px; max-height: 8.6em; }
+  .ac-lesson { grid-template-columns: 1fr 1fr; gap: 8px 14px; } .ac-lesson ol { font-size: 14.5px; }
+  #ac-play { grid-template: "side" auto "sheet" 1fr "bar" auto / 1fr; padding: 0 12px; }
+  .ac-side { flex-direction: row; gap: 10px; padding: 0 0 6px; }
+  .ac-shape { flex: 1; min-height: 108px; grid-template-columns: auto auto; justify-content: center; align-items: center; gap: 0 12px; padding: 4px 8px; }
+  .ac-shape svg, #acNext svg { width: 76px; } .ac-shape span { align-self: end; } .ac-shape span + b { grid-area: 2 / 1; align-self: start; } .ac-shape span ~ svg { grid-area: 1 / 2 / 3; }
+  .ac[data-screen="play"] .ac-coach p { min-height: 0; max-height: 2.8em; }
+  .ac[data-screen="play"] .ac-mic span, .ac[data-screen="play"] .ac-mic select { display: none; } .ac-mic { padding-bottom: 6px; }
+  .ac-text { font-size: 19px; }
+  .ac-bar { gap: 0 14px; padding-top: 6px; } .ac-bar .btn { min-width: 108px; } .ac-rate { flex-basis: 170px; } .ac[data-screen="play"] .ac-mic { padding: 0 12px 6px; }
+}
+/* Celular acostado: todo en una pantalla baja */
+@media (max-height: 480px) {
+  .ac[data-screen="play"] .ac-coach, .ac[data-screen="play"] .ac-mic { display: none; }
+  .ac-head { padding-block: 4px; } .ac-coach { margin: 6px auto; padding: 6px 12px; } .ac-coach p { min-height: 0; max-height: 4.2em; }
+  #ac-play { grid-template: "side sheet" 1fr "bar bar" auto / 130px 1fr; }
+  .ac-side { flex-direction: column; } .ac-shape { flex: none; display: grid; grid-template-columns: 1fr; } .ac-shape svg, #acNext svg { width: 84px; }
+  .ac-bar { flex-wrap: nowrap; padding-block: 2px; }
+}

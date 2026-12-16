@@ -402,10 +402,19 @@ window.Study = (() => {
       card.disabled = !unlocked;
       card.append(el("span", "st-num", done ? "✓" : String(i + 1)), el("b", null, step.name),
         el("small", null, done ? (state.skipped?.[step.id] ? "Prueba" : "Cumplido") : unlocked ? `${Math.round(progressOf(step.id) * 100)}%` : "Bloqueado"), bar(done ? 1 : progressOf(step.id)));
-      card.addEventListener("click", () => { selected = i; render(); });
+      card.addEventListener("click", () => { selected = i; if (TOUCH.matches) setView("mission"); render(); });
       li.append(card);
       return li;
     }));
+    $("stContinue").textContent = `${isDone(selected) ? "Repasar" : "Continuar"} misión ${selected + 1}`;
+  }
+
+  /* En el celular la ruta y la misión son pantallas aparte; en el PC se ven las dos juntas */
+  const TOUCH = matchMedia("(pointer: coarse)");
+  function setView(view) {
+    $("study").dataset.view = view;
+    $("study").scrollTop = 0;
+    $("stStage").scrollTop = 0;
   }
 
   const kit = () => ({ state, song, el, button, bar, save, addXp, toast, checkSteps: () => { checkSteps(); save(); }, render, playRange, stopRange, setListenHook, sortedMap, uniqueBlocks, mapComplete });
@@ -595,6 +604,7 @@ window.Study = (() => {
   function openStudy() {
     if (!api().tabs().length) return;
     selected = null;
+    setView("route");
     show();
   }
 
@@ -608,6 +618,8 @@ window.Study = (() => {
   function init() {
     $("studyOpen").addEventListener("click", openStudy);
     $("stClose").addEventListener("click", close);
+    $("stBack").addEventListener("click", () => setView("route"));
+    $("stContinue").addEventListener("click", () => setView("mission"));
     $("stArr").addEventListener("change", () => {
       state.tab = $("stArr").value;
       save();

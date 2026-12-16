@@ -75,6 +75,20 @@ window.Learn = (() => {
   // Afinador: qué tan cerca de una cuerda al aire hay que estar, y cuánto sostenerla afinada
   const TUNER_NEAR = 2.5, TUNER_OK_CENTS = 8, TUNER_HOLD_MS = 600, TUNER_RANGE = 50;
   const DEFAULT_TOLERANCE_MS = 150;
+  // Teclado MIDI: va en la misma lista que los micrófonos, con este valor
+  const KEYS = "midi-keys";
+  const KEYS_KEY = "midiToDlc.useKeys", KEYS_SOUND_KEY = "midiToDlc.keysSounds", KEYS_VOLUME_KEY = "midiToDlc.keysVolume";
+  const KEYS_VOLUME = 100, KEYS_VOLUME_MAX = 200;
+  const KEYS_VIEW_KEY = "midiToDlc.keysView", KEYS_OCTAVES_KEY = "midiToDlc.keysOctaves";
+  const SYNTH_DELAY_MS = 9;    // lo que tarda el sintetizador, medido; lo demás lo pone la salida de audio
+  const DELAY_OK_MS = 45;
+  const KEYS_NOTICE_MS = 5000;
+  const PIANO_WINDOW_S = 3;    // cuánto antes de tocarla aparece una nota arriba
+  const PIANO_MAX_W = 1200, PIANO_SIDE = 16, PIANO_KEYS_SHARE = 0.26, PIANO_KEYS_MAX = 170;
+  const PIANO_MIN_NOTE = 22, PIANO_NOTE_GAP = 3;
+  const PIANO_WHITE = "#4fb3ff", PIANO_BLACK = "#b58cff", PIANO_NEXT = "#f2c12e", PIANO_GOOD = "#7cf29a", PIANO_BAD = "#ff8a80";
+  const KEYS_SOUND_LISTS = ["lnKeysSoundStart", "lnKeysSound"];
+  const KEYS_AUTO = { bass: "bass-finger", guitar: "gtr-clean", other: "piano" };
   const DISPLAY_FONT = getComputedStyle(document.documentElement).getPropertyValue("--display").trim() || "sans-serif";
 
   const $ = (id) => document.getElementById(id);
@@ -116,9 +130,9 @@ window.Learn = (() => {
   let waiting = null;          // la nota en la que la canción se detuvo a esperar
   let drag = null;
   let transparent = false;     // sin fondo: el juego queda como capa para ponerlo sobre el video del celular
-  let viewMode = "game";       // "game", "camGame" (cámara con las notas encima) o "camTab" (cámara con la tablatura)
+  let viewMode = "game";       // "game", "piano" (las notas caen sobre el teclado), "camGame" (cámara con las notas encima) o "camTab" (cámara con la tablatura)
   let stripBefore = null;      // cómo estaba la tablatura antes de pasar a cámara + tablatura
-  const cameraBehind = () => viewMode !== "game";
+  const cameraBehind = () => viewMode === "camGame" || viewMode === "camTab";
   let sequence = [];           // la lista de notas en orden, con las repetidas juntas
   let seqIndex = -1;
   let lyrics = { songId: null, lines: [] };
@@ -263,6 +277,20 @@ window.Learn = (() => {
     || anchors.find(a => a.from > pos) || anchors[anchors.length - 1];
 
   /* ---------- Dibujo ---------- */
+  const TOUCH = matchMedia("(pointer: coarse)");
+  const BAND_GAP = 10, PROGRESS_TOP = 62, PROGRESS_H = 22;
+  /* Hasta dónde llegan, medido desde arriba de la pista, las franjas opacas del celular; 0 en el PC o con la cámara detrás */
+  function topBands(canvasRect) {
+    if (!TOUCH.matches || $("learn").classList.contains("camera-behind")) return 0;
+    let bottom = 0;
+    for (const id of ["lnNotesBand", "lnLyrics"]) {
+      const el = $(id);
+      if (!el || el.hidden) continue;
+      bottom = Math.max(bottom, el.getBoundingClientRect().bottom - canvasRect.top);
+    }
+    return bottom ? bottom + BAND_GAP : 0;
+  }
+
   function layout(canvas) {
     const r = canvas.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
@@ -271,13 +299,18 @@ window.Learn = (() => {
     const g = canvas.getContext("2d");
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const W = r.width, H = r.height;
+    // En el celular los controles pueden ser una columna al lado (acostado): solo tapan el piso si van abajo
+    const bar = $("lnControls");
+    const barBelow = bar.offsetWidth >= W * 0.6 ? bar.offsetHeight : 0;
+    const bands = topBands(r);
     return {
-      g, W, H,
+      g, W, H, bands,
       // Con la tablatura abajo la pista queda más baja: se inclina más para que las notas de adelante no tapen las de atrás
-      horizon: H * Math.max(0.03, horizonAt - (stripOn() ? 0.1 : 0)),
+      // En el celular las franjas de arriba (números, notas, letra) son opacas: la pista empieza debajo de ellas
+      horizon: Math.max(H * Math.max(0.03, horizonAt - (stripOn() ? 0.1 : 0)), bands ? bands + PROGRESS_H + BAND_GAP : 0),
       depth: depth + (stripOn() ? 0.35 : 0),
       // Los números de los trastes van debajo del mástil: no deben quedar tras los controles
-      ground: Math.min(H * 0.84, H - $("lnControls").offsetHeight - NUMBERS_ROOM),
+      ground: Math.min(H * 0.84, H - barBelow - NUMBERS_ROOM),
       span: H * 0.27,
       unit: W * 0.82 / cam.frets,
     };
@@ -445,9 +478,11 @@ window.Learn = (() => {
     g.lineJoin = "round";
     g.lineWidth = Math.max(2, numberSize * 0.2);
     g.strokeStyle = GEM_NUMBER_EDGE;
-    g.strokeText(note.fret, p.x, p.y);
+    // En un teclado el traste no dice nada: se muestra la nota
+    const tag = keysOn() ? api().latinName(tab.openStrings[note.string] + note.fret) : note.fret;
+    g.strokeText(tag, p.x, p.y);
     g.fillStyle = HIT_COLOR;
-    g.fillText(note.fret, p.x, p.y);
+    g.fillText(tag, p.x, p.y);
     g.globalAlpha = 1;
   }
 
@@ -479,6 +514,86 @@ window.Learn = (() => {
   }
 
   /* Cuerdas que debían sonar y siguen en silencio: parpadean en su color */
+  /* ---------- Vista Piano: las notas caen sobre las teclas del teclado conectado ---------- */
+  const isBlackKey = (pitch) => [1, 3, 6, 8, 10].includes(pitch % 12);
+
+  function drawPianoView(g, view, pos) {
+    const { keysBetween, drawKeys, drawNote: drawFalling } = api().piano;
+    const keys = window.MidiKeys;
+    const bar = $("lnControls");
+    const bottom = view.H - (bar.offsetWidth >= view.W * 0.6 ? bar.offsetHeight : 0) - 10;
+    const box = progressBox(view);
+    const top = box.y + box.h + 12;
+    const keysH = Math.min(PIANO_KEYS_MAX, (bottom - top) * PIANO_KEYS_SHARE * 1.2);
+    const hit = bottom - keysH;
+    const w = Math.min(PIANO_MAX_W, view.W - PIANO_SIDE * 2);
+    const x0 = (view.W - w) / 2;
+    const [lo, hi] = keys.range();
+    const layout = keysBetween(lo, hi, w);
+    const pxPerS = (hit - top) / PIANO_WINDOW_S;
+    const Y = (t) => hit - (t - pos) * pxPerS;
+
+    if (!transparent) { g.fillStyle = "#071015"; g.fillRect(0, 0, view.W, view.H); }
+    else g.clearRect(0, 0, view.W, view.H);
+    g.save();
+    g.translate(x0, 0);
+    g.save();
+    g.beginPath(); g.rect(0, top, w, hit - top); g.clip();
+    // Cada tecla negra baja su sombra, para seguir con la vista en qué tecla cae la nota
+    layout.at.forEach((key, p) => {
+      if (key.black) { g.fillStyle = "rgba(255,255,255,.035)"; g.fillRect(key.x, top, key.w, hit - top); }
+      else if (p % 12 === 0) { g.fillStyle = "rgba(255,255,255,.16)"; g.fillRect(key.x, top, 1, hit - top); }
+    });
+    const off = api().offsetS();
+    api().beats().forEach(([ms, down]) => {
+      const t = ms / 1000 + off;
+      if (t < pos || t > pos + PIANO_WINDOW_S) return;
+      g.fillStyle = down ? "rgba(255,255,255,.22)" : "rgba(255,255,255,.08)";
+      g.fillRect(0, Y(t), w, 1);
+    });
+
+    // De la más lejana a la más cercana, cortando cada nota donde su tecla se vuelve a tocar
+    const falling = [];
+    const nextOn = new Map();
+    for (let i = gems.length - 1; i >= 0; i--) {
+      const gem = gems[i];
+      if (gem.t > pos + PIANO_WINDOW_S * 2) continue;
+      if (gem.t + gem.dur < pos - HINT_S && gem.t < pos - HINT_S) { if (gem.reach < pos - HINT_S) break; continue; }
+      const used = new Set(gem.pitches.map(p => keys.keyFor(p)));
+      used.forEach(pitch => {
+        const start = Y(gem.t);
+        let end = Y(Math.min(gem.t + gem.dur, nextOn.get(pitch) ?? Infinity)) + PIANO_NOTE_GAP;
+        const ceiling = nextOn.has(pitch) ? Y(nextOn.get(pitch)) + PIANO_NOTE_GAP : -Infinity;
+        end = Math.max(Math.min(end, start - PIANO_MIN_NOTE), ceiling);
+        nextOn.set(pitch, gem.t);
+        const black = isBlackKey(pitch);
+        const color = gem.state === "hit" ? PIANO_GOOD : gem.state === "miss" ? MISS_COLOR : gem === waiting ? PIANO_NEXT : black ? PIANO_BLACK : PIANO_WHITE;
+        falling.push({ key: layout.at.get(pitch), color, y: end, height: Math.max(3, start - end), sounding: gem.state === "hit" || gem === waiting, pitch });
+      });
+    }
+    g.textAlign = "center"; g.textBaseline = "alphabetic";
+    falling.filter(n => !n.key.black).forEach(n => drawFalling(g, n, hit));
+    falling.filter(n => n.key.black).forEach(n => drawFalling(g, n, hit));
+    g.restore();
+
+    // Las teclas: amarilla la que toca ahora, verde la que acierta y roja la que no es
+    const rate = api().rate();
+    const due = waiting ? [waiting] : gems.filter(gem => gem.state === "pending" && Math.abs(gem.t - pos) <= judgeWindow() * rate);
+    const recent = gems.filter(gem => gem.state === "hit" && Math.abs(gem.t - pos) <= Math.max(gem.dur, BURST_S));
+    const classes = (list) => new Set(list.flatMap(gem => gem.pitches.map(p => p % 12)));
+    const good = classes([...due, ...recent]);
+    const pressed = new Map();
+    due.forEach(gem => gem.pitches.forEach(p => pressed.set(keys.keyFor(p), PIANO_NEXT)));
+    const judging = judge && (waiting || api().isPlaying());
+    keys.heldPitches().forEach(p => pressed.set(p, !judging ? PIANO_WHITE : good.has(p % 12) ? PIANO_GOOD : due.length ? PIANO_BAD : PIANO_WHITE));
+    g.translate(0, hit);
+    drawKeys(g, layout, keysH, pressed, true);
+    g.fillStyle = PIANO_NEXT; g.fillRect(0, -2, w, 2);
+    g.restore();
+  }
+
+  const judgeWindow = () => judge?.hitWindow || DEFAULT_TOLERANCE_MS / 1000;
+
   function silentStrings(pos) {
     const blink = new Map();
     if (!judge) return blink;
@@ -506,7 +621,7 @@ window.Learn = (() => {
     // El camino más corto: una octava de más puede ser error del detector, y la octava también vale como acierto
     const raw = gem.pitches[0] - gem.wrong;
     const diff = raw - 12 * Math.round(raw / 12);
-    if (!diff) return;
+    if (!diff || keysOn()) return;   // la flecha cuenta trastes
     const playedFret = note.fret - diff;
     const p = project(view, notePlace(gem, note).x, stringHeight(note.string, count), 0);
     const dir = diff > 0 ? -1 : 1;
@@ -606,8 +721,9 @@ window.Learn = (() => {
     }
   }
 
+  /* En el celular la barra va justo debajo de las franjas opacas de arriba (view.bands) */
   function progressBox(view) {
-    return { x: view.W * 0.12, y: 62, w: view.W * 0.76, h: 22 };
+    return { x: view.W * 0.12, y: view.bands || PROGRESS_TOP, w: view.W * 0.76, h: PROGRESS_H };
   }
 
   function drawProgress(g, view, pos) {
@@ -683,8 +799,8 @@ window.Learn = (() => {
       $("lnTuneText").textContent = Math.abs(shown) <= TUNE_OK_CENTS ? "Afinado" : shown > 0 ? `Alto +${shown}` : `Bajo ${shown}`;
     } else {
       tunePitch = null;
-      $("lnHeard").textContent = mic ? "Sin señal" : "Sin micrófono";
-      $("lnHeard").classList.toggle("ln-off", !mic);
+      $("lnHeard").textContent = keysOn() ? "Teclado MIDI" : mic ? "Sin señal" : "Sin micrófono";
+      $("lnHeard").classList.toggle("ln-off", !mic && !keysOn());
       $("lnTune").dataset.state = "idle";
       $("lnTuneText").textContent = "—";
     }
@@ -714,8 +830,12 @@ window.Learn = (() => {
     updateCamera(pos, dt);
     const view = layout($("lnCanvas"));
     const count = tab.openStrings.length;
-    drawBackground(view.g, view);
-    if (blindNow()) {
+    const piano = viewMode === "piano" && !blindNow();
+    if (piano) drawPianoView(view.g, view, pos);
+    else drawBackground(view.g, view);
+    if (piano) {
+      // La vista Piano ya está dibujada entera
+    } else if (blindNow()) {
       // A ciegas: solo el pulso y el mástil, sin las notas que vienen
       drawBeats(view.g, view, pos);
       drawNeck(view.g, view, pos, dt, count);
@@ -733,6 +853,7 @@ window.Learn = (() => {
     if (!$("lnTuner").hidden) updateTuner(now);
     if (!$("lnSeq").hidden) updateSequence(pos);
     updateLyrics(pos);
+    if (judge?.tick && api().isPlaying() && !waiting) judge.tick(api().position() - totalLatency(ctx) * api().rate(), api().rate());
     updateHud(pos);
     if (api().isPlaying() && !waiting) {
       const pendingGem = judge && $("lnWait").checked ? judge.current() : null;
@@ -779,7 +900,182 @@ window.Learn = (() => {
     }, rate);
   }
 
+  /* ---------- Teclado MIDI ---------- */
+  const keysOn = () => window.MidiKeys.isOpen();
+
+  function onKeyPress(pitch, held, ageS) {
+    heard = pitch;
+    if (!judge?.press) return;
+    if (waiting) {
+      judge.pressWaiting(waiting, pitch, held);
+      if (waiting.state === "hit") {
+        waiting = null;
+        api().resume();
+      }
+      return;
+    }
+    if (!api().isPlaying()) return;
+    const rate = api().rate();
+    judge.press(pitch, api().position() - (ageS + totalLatency(api().audioContext())) * rate, rate);
+  }
+
+  function keysMessage() {
+    const busy = window.MidiKeys.busy();
+    const names = window.MidiKeys.names().filter(n => !busy.includes(n));
+    if (busy.length && !names.length) return `Otro programa está usando el teclado (${busy.join(", ")}). Ciérralo y vuelve a elegir «Teclado MIDI».`;
+    return names.length ? `Teclado listo (${names.join(", ")}). Toca unas teclas: deberías oírlo.`
+      : "No veo ningún teclado MIDI. Conéctalo por USB y enciéndelo; aparece solo.";
+  }
+
+  async function startKeys() {
+    stopMic();
+    const ctx = api().audioContext();
+    await ctx.resume();
+    setStartMessage("Cargando el sonido del teclado…");
+    applyKeysSound();
+    await window.MidiKeys.open(ctx, api().liveOutput(), {
+      onPress: onKeyPress,
+      onRelease: (held) => { heard = held.length ? held[held.length - 1] : null; },
+      onChange: () => setStartMessage(keysMessage()),
+      onRange: showOctave,
+      onVolume: (level) => setKeysVolume(Math.round(level * KEYS_VOLUME_MAX)),
+    });
+    applyKeysVolume();
+    fitKeys();
+    setStartMessage(keysMessage());
+    if (window.MidiKeys.names().length && !window.MidiKeys.calibrated()) calibrateKeys();
+    if (viewMode === "game") {
+      let wanted = null;
+      try { wanted = localStorage.getItem(KEYS_VIEW_KEY); } catch {}
+      if (wanted !== "game") setView("piano");
+    }
+  }
+
+  function fitKeys() {
+    if (!tab) return;
+    window.MidiKeys.fitTo(allGems.flatMap(g => g.pitches));
+    const moved = readOctaves()[octaveId()];
+    if (moved) window.MidiKeys.transpose(moved);
+    showOctave();
+  }
+
+  /* La octava que se eligió a mano queda guardada para esa canción y ese instrumento */
+  const octaveId = () => `${window.Library.currentId?.() ?? ""}|${tab.key}`;
+  function readOctaves() {
+    try { return JSON.parse(localStorage.getItem(KEYS_OCTAVES_KEY)) || {}; } catch { return {}; }
+  }
+
+  function moveOctave(step) {
+    if (!tab || !window.MidiKeys.transpose(step)) return;
+    const all = readOctaves();
+    all[octaveId()] = (all[octaveId()] || 0) + step;
+    try { localStorage.setItem(KEYS_OCTAVES_KEY, JSON.stringify(all)); } catch {}
+    showOctave();
+  }
+
+  function showOctave() {
+    const [lo, hi] = window.MidiKeys.range();
+    document.querySelectorAll(".ln-oct-text").forEach(el => { el.textContent = `${api().noteName(lo)} a ${api().noteName(hi)}`; });
+  }
+
+  /* Los avisos del teclado se leen en la pantalla de inicio o, ya tocando, encima de la pista */
+  function keysNotice(text, kind = "off") {
+    setStartMessage(text);
+    if ($("lnStart").hidden) showFeedback(text, kind, KEYS_NOTICE_MS);
+  }
+
+  function calibrateKeys() {
+    keysNotice("Toca la primera tecla de la izquierda de tu teclado (el Do más grave).");
+    window.MidiKeys.calibrate((transposed) => {
+      keysNotice(transposed
+        ? "Listo: tu teclado estaba transpuesto y quedó corregido. Si no tocaste la primera tecla, pulsa Ajustar mi teclado otra vez."
+        : "Listo: las teclas de la pantalla ya son las de tu teclado.", "good");
+      showOctave();
+    });
+  }
+
+  /* Cuánto pasa entre la tecla y el sonido, según lo que informa la salida de audio */
+  function showDelay() {
+    if (!keysOn()) return;
+    const ms = Math.round(outputLatency(api().audioContext()) * 1000 + SYNTH_DELAY_MS);
+    $("lnKeysDelay").textContent = ms <= DELAY_OK_MS ? `${ms} ms: bien` : `${ms} ms: se nota. Baja el búfer de tu interfaz o prueba otra salida`;
+  }
+
+  const instrumentKind = () => tab?.openStrings[0] < 36 && tab.openStrings.length <= 5 ? "bass" : tab?.openStrings.length ? "guitar" : "other";
+
+  /* «Automático» sigue al instrumento que se practica */
+  /* El sonido también se recuerda por canción: una lleva bajo de sintetizador y otra bajo eléctrico */
+  function applyKeysSound() {
+    const all = Object.values(window.Sampler.SOUNDS).flat();
+    const id = tab && readKeysSounds()[octaveId()] || "auto";
+    const sound = all.find(s => s.id === id) || all.find(s => s.id === KEYS_AUTO[instrumentKind()]);
+    KEYS_SOUND_LISTS.forEach(list => {
+      $(list).value = id;
+      if (!$(list).value) $(list).value = "auto";
+    });
+    $("lnKeysSoundHint").textContent = sound.live?.hint || "";
+    window.MidiKeys.setSound(sound);
+  }
+
+  function readKeysSounds() {
+    try { return JSON.parse(localStorage.getItem(KEYS_SOUND_KEY)) || {}; } catch { return {}; }
+  }
+
+  function chooseKeysSound(id) {
+    if (!tab) return;
+    const all = readKeysSounds();
+    all[octaveId()] = id;
+    try { localStorage.setItem(KEYS_SOUND_KEY, JSON.stringify(all)); } catch {}
+    applyKeysSound();
+  }
+
+  function setKeysVolume(percent) {
+    document.querySelectorAll(".ln-keys-vol").forEach(slider => { slider.value = percent; });
+    document.querySelectorAll(".ln-keys-vol-text").forEach(el => { el.textContent = `${percent} %`; });
+    applyKeysVolume();
+    try { localStorage.setItem(KEYS_VOLUME_KEY, percent); } catch {}
+  }
+
+  function applyKeysVolume() {
+    window.MidiKeys.setVolume(Number($("lnKeysVol").value));
+  }
+
+  function fillKeysSounds() {
+    const kinds = { bass: "Bajo", guitar: "Guitarra", other: "Otros" };
+    KEYS_SOUND_LISTS.forEach(id => {
+      $(id).replaceChildren(new Option("Automático: el del instrumento que practicas", "auto"), ...Object.entries(kinds).map(([kind, label]) => {
+        const group = document.createElement("optgroup");
+        group.label = label;
+        group.append(...window.Sampler.SOUNDS[kind].map(s => new Option(s.label, s.id)));
+        return group;
+      }));
+      $(id).addEventListener("change", () => chooseKeysSound($(id).value));
+    });
+  }
+
+  /* Lo que solo sirve con teclado o solo con cuerdas */
+  function showInputKind() {
+    const keys = $("lnMicStart").value === KEYS;
+    $("lnKeysStart").hidden = !keys;
+    $("lnMicHint").hidden = keys;
+    $("lnTuneRow").hidden = keys;
+    $("lnTuning").hidden = keys;
+    document.querySelectorAll("#lnControls .ln-keys").forEach(el => { el.hidden = $("lnMic").value !== KEYS; });
+  }
+
+  /* Cambiar la entrada en la pantalla de inicio: el teclado se abre ya, para probar que suena */
+  async function chooseStartInput() {
+    const keys = $("lnMicStart").value === KEYS;
+    writeFlag(KEYS_KEY, keys);
+    $("lnMic").value = $("lnMicStart").value;
+    showInputKind();
+    setStartMessage("");
+    if (!keys) { window.MidiKeys.close(); heard = null; if (viewMode === "piano") setView("game"); return; }
+    try { await startKeys(); } catch (e) { setStartMessage(micError(e)); }
+  }
+
   async function startMic(deviceId) {
+    if (deviceId === KEYS) return startKeys();
     stopMic();
     const ctx = api().audioContext();
     await ctx.resume();
@@ -800,6 +1096,8 @@ window.Learn = (() => {
   }
 
   function stopMic() {
+    window.MidiKeys.close();
+    heard = null;
     if (!mic) return;
     mic.stream.getTracks().forEach(t => t.stop());
     mic.node.port.onmessage = null;
@@ -811,29 +1109,62 @@ window.Learn = (() => {
 
   async function fillDevices(selected) {
     const devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
+    if (window.MidiKeys.supported()) devices.push({ deviceId: KEYS, label: "Teclado MIDI" });
+    if (selected == null && readFlag(KEYS_KEY, false)) selected = KEYS;
     ["lnMicStart", "lnMic"].forEach(id => {
       const box = $(id);
       box.replaceChildren(...devices.map(d => new Option(window.AudioInput.cleanLabel(d.label) || "Micrófono", d.deviceId)));
       if (devices.some(d => d.deviceId === selected)) box.value = selected;
     });
+    showInputKind();
   }
 
   async function changeMic(deviceId) {
+    const keys = deviceId === KEYS;
+    writeFlag(KEYS_KEY, keys);
+    $("lnMicStart").value = deviceId;
+    showInputKind();
     try {
       await startMic(deviceId);
-      setStartMessage(window.AudioInput.monoNotice(mic.stream));
+      if (!keys) setStartMessage(window.AudioInput.monoNotice(mic.stream));
     } catch (e) {
       setStartMessage(micError(e));
     }
+    // Las cuerdas y las teclas se califican distinto: con la otra entrada se empieza a contar desde aquí
+    if (judge && keys !== !!judge.press) {
+      stopWaiting();
+      judge = createJudge();
+      judge.reset(api().position());
+      applyTolerance();
+    }
+  }
+
+  function createJudge() {
+    const created = new (keysOn() ? window.KeyJudge : window.NoteJudge)(gems, onResult);
+    created.onWrong = onWrongWhileWaiting;
+    return created;
   }
 
   function micError(e) {
-    if (e.name === "NotAllowedError") return "El navegador no tiene permiso para usar el micrófono. Puedes dárselo en el candado de la barra de direcciones.";
-    if (e.name === "NotFoundError") return "No encontré ningún micrófono conectado.";
+    if ($("lnMicStart").value === KEYS) {
+      return e.name === "NotAllowedError" || e.name === "SecurityError"
+        ? "El navegador no tiene permiso para usar el teclado MIDI. Dáselo en el candado de la barra de direcciones › Dispositivos MIDI, y vuelve a elegirlo."
+        : `No pude abrir el teclado MIDI: ${e.message}`;
+    }
+    if (e.name === "NotAllowedError") {
+      if (document.documentElement.classList.contains("offline-app")) return "Sin permiso para el micrófono. Dáselo en Ajustes del celular › Apps › MidiToDlc Práctica › Permisos › Micrófono. Mientras tanto puedes practicar sin micrófono.";
+      if (TOUCH.matches) return "Sin permiso para el micrófono. Toca el candado junto a la dirección › Permisos › Micrófono, y vuelve a intentar. Mientras tanto puedes practicar sin micrófono.";
+      return "El navegador no tiene permiso para usar el micrófono. Puedes dárselo en el candado de la barra de direcciones.";
+    }
+    if (e.name === "NotFoundError") return "No encontré ningún micrófono conectado. Conecta la interfaz o el micrófono, o practica sin micrófono.";
     return `No pude abrir el micrófono: ${e.message}`;
   }
 
-  function setStartMessage(text) { $("lnStartMsg").textContent = text; }
+  function setStartMessage(text) {
+    $("lnStartMsg").textContent = text;
+    // En el celular el aviso podría quedar debajo de «Empezar»: se lleva a la vista
+    if (text && TOUCH.matches) $("lnStartMsg").scrollIntoView({ block: "center", behavior: "smooth" });
+  }
 
   /* ---------- Sesión ---------- */
   /* Sin duración, se queda hasta el siguiente mensaje */
@@ -870,7 +1201,7 @@ window.Learn = (() => {
     } else if (gem.notes.length > 1) {
       showFeedback("No sonó el acorde", "bad");
     } else {
-      showFeedback(`No sonó · cuerda ${tab.openStrings.length - gem.notes[0].string}`, "bad");
+      showFeedback(keysOn() ? `No sonó · ${api().latinName(gem.pitches[0])}` : `No sonó · cuerda ${tab.openStrings.length - gem.notes[0].string}`, "bad");
     }
     if (gem.state === "hit" && !gem.waited && window.NoteJudge.MILESTONES.includes(judge.stats.streak)) {
       showFeedback(`¡Racha de ${judge.stats.streak}! ×${window.NoteJudge.multiplier(judge.stats.streak)}`, "mile", MILESTONE_MS);
@@ -1157,6 +1488,8 @@ window.Learn = (() => {
     const names = source.openStrings.map(p => `${api().noteName(p)} = ${api().latinName(p)}`).join(" · ");
     $("lnTuning").textContent = `Afina así, de la cuerda grave a la aguda: ${names}.`;
     prepareTab();
+    fitKeys();
+    applyKeysSound();
     renderRecords();
     renderTheory();
   }
@@ -1290,6 +1623,23 @@ window.Learn = (() => {
     }
     if (!rows.length) rows.push(line("Aún no has tocado este instrumento de principio a fin."));
     $("lnRecords").replaceChildren(...rows);
+  }
+
+  /* Dificultad con botones (celular): los mismos valores de la lista #lnLevel, con nombres cortos */
+  const LEVEL_BUTTONS = [["1", "Fácil"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "Todas"], ["auto", "Adaptable"]];
+  function buildLevelButtons() {
+    $("lnLevelSeg").replaceChildren(...LEVEL_BUTTONS.map(([value, label]) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn mini"; b.textContent = label; b.dataset.value = value;
+      b.addEventListener("click", () => {
+        $("lnLevel").value = value;
+        $("lnLevel").dispatchEvent(new Event("change"));
+      });
+      return b;
+    }));
+  }
+  function syncLevelButtons() {
+    [...$("lnLevelSeg").children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.value === $("lnLevel").value)));
   }
 
   function fillArrangements() {
@@ -1443,7 +1793,8 @@ window.Learn = (() => {
 
   /* ---------- Vista: juego, o la cámara con el juego o la tablatura encima ---------- */
   async function chooseView(mode) {
-    if (mode !== "game" && !window.Recorder.isOn()) {
+    if (keysOn() && (mode === "game" || mode === "piano")) { try { localStorage.setItem(KEYS_VIEW_KEY, mode); } catch {} }
+    if (mode.startsWith("cam") && !window.Recorder.isOn()) {
       $("lnViewMode").disabled = true;
       await window.Recorder.turnOn();
       $("lnViewMode").disabled = false;
@@ -1457,7 +1808,8 @@ window.Learn = (() => {
     if (mode !== "camTab" && viewMode === "camTab" && stripBefore != null) { showTabStrip(stripBefore); stripBefore = null; }
     viewMode = mode;
     $("lnViewMode").value = mode;
-    $("learn").classList.toggle("camera-behind", mode !== "game");
+    $("learn").classList.toggle("camera-behind", cameraBehind());
+    $("learn").classList.toggle("piano-view", mode === "piano");
   }
 
   /* ---------- Afinador ---------- */
@@ -1524,8 +1876,9 @@ window.Learn = (() => {
     setStartMessage("");
     if (withMic) {
       try {
-        await startMic($("lnMicStart").value);
-        setStartMessage(window.AudioInput.monoNotice(mic.stream));
+        const keys = $("lnMicStart").value === KEYS;
+        if (!keys || !keysOn()) await startMic($("lnMicStart").value);
+        if (!keys) setStartMessage(window.AudioInput.monoNotice(mic.stream));
       } catch (e) {
         setStartMessage(micError(e));
         return;
@@ -1533,7 +1886,7 @@ window.Learn = (() => {
     } else {
       stopMic();
     }
-    if (withMic && $("lnTuneFirst").checked) { openTuner(); return; }
+    if (withMic && !keysOn() && $("lnTuneFirst").checked) { openTuner(); return; }
     await launch(withMic);
   }
 
@@ -1541,8 +1894,8 @@ window.Learn = (() => {
     $("lnTuner").hidden = true;
     judge = null;
     prepareTab();
-    judge = withMic ? new window.NoteJudge(gems, onResult) : null;
-    if (judge) judge.onWrong = onWrongWhileWaiting;
+    window.MidiKeys.calibrate(null);
+    judge = withMic ? createJudge() : null;
     loop = null;
     waiting = null;
     updateLoopUi();
@@ -1559,6 +1912,20 @@ window.Learn = (() => {
     restart();
     if (mission) applyMission();
     await api().play();
+    // Se entró por «Grabar video» (hoja de la canción del celular): ya en la pista, se abre el asistente de grabar
+    if (recordAfterLaunch) {
+      recordAfterLaunch = false;
+      api().pause();
+      showMore(true);
+      $("lnRecBox").open = true;
+    }
+  }
+
+  /* «Grabar video» desde la hoja de la canción: se prepara la práctica como siempre y al empezar se abre Grabar */
+  let recordAfterLaunch = false;
+  function openForRecording() {
+    openLearn();
+    recordAfterLaunch = open;
   }
 
   function finish() {
@@ -1620,6 +1987,7 @@ window.Learn = (() => {
   }
 
   function openLearn() {
+    recordAfterLaunch = false;
     if (!api().tabs().length) return;
     const p = api();
     saved = { rate: p.rate(), source: p.source(), muted: p.mutedTracks() };
@@ -1644,6 +2012,7 @@ window.Learn = (() => {
     $("lnLyricsOn").checked = readFlag(LYRICS_KEY, true);
     loadLyrics();
     $("lnLevel").value = levelChoice;
+    syncLevelButtons();
     $("lnMission").hidden = !mission;
     $("lnMission").textContent = mission?.title || "";
     $("lnStudyBack").hidden = !mission;
@@ -1658,7 +2027,10 @@ window.Learn = (() => {
     bindMediaSession(true);
     keepAwake(true);
     $("lnBegin").focus();
-    navigator.mediaDevices?.enumerateDevices().then(() => fillDevices()).catch(() => {});
+    navigator.mediaDevices?.enumerateDevices().then(() => fillDevices()).then(async () => {
+      // El teclado que se usó la última vez queda sonando desde que se abre la pantalla
+      if (open && !keysOn() && $("lnMicStart").value === KEYS && await window.MidiKeys.granted()) await chooseStartInput();
+    }).catch(() => {});
   }
 
   function close() {
@@ -1673,6 +2045,7 @@ window.Learn = (() => {
     p.pause();
     stopMic();
     window.Recorder.shutdown();
+    window.Recorder.hideDone();
     setView("game");
     judge = null;
     loop = null;
@@ -1817,12 +2190,59 @@ window.Learn = (() => {
     else if (ev.key.toLowerCase() === "l") toggleLoop();
   }
 
-  /* En el celular solo quedan a la vista Play, −5 s, Tramo y el tiempo; el resto vive detrás de «⋯» */
+  /* En el celular solo quedan a la vista −5 s, Tramo, Play, Velocidad y «Más»; el resto vive en la hoja «Más» */
   function showMore(on) {
     $("lnControls").classList.toggle("more-open", on);
     $("lnMore").setAttribute("aria-expanded", String(on));
-    $("lnMore").textContent = on ? "✕" : "⋯";
     $("lnMore").setAttribute("aria-label", on ? "Cerrar los demás controles" : "Más controles");
+  }
+
+  /* Grabar en el celular: tres pasos; el CSS muestra en cada uno solo lo que lleva data-step */
+  const REC_STEPS = ["Cámara y formato", "Sonido", "Listo para grabar"];
+  let recStepOnOpen = 1;
+  function recStep(n) {
+    $("lnRecBody").dataset.step = String(n);
+    $("lnRecStepTitle").textContent = `Paso ${n} de ${REC_STEPS.length} · ${REC_STEPS[n - 1]}`;
+    $("lnRecPrev").hidden = n === 1;
+    $("lnRecNext").hidden = n === REC_STEPS.length;
+  }
+  const currentRecStep = () => Number($("lnRecBody").dataset.step) || 1;
+  const recording = () => !$("lnRecTime").hidden;
+
+  function bindRecSteps() {
+    $("lnRecBox").addEventListener("toggle", () => {
+      if ($("lnRecBox").open) recStep(recStepOnOpen);
+      recStepOnOpen = 1;
+    });
+    $("lnRecPrev").addEventListener("click", () => recStep(Math.max(1, currentRecStep() - 1)));
+    $("lnRecNext").addEventListener("click", () => recStep(Math.min(REC_STEPS.length, currentRecStep() + 1)));
+    $("lnRecClose").addEventListener("click", () => { $("lnRecBox").open = false; });
+    // Al empezar a grabar se ve la pista: se cierran el asistente y la hoja «Más»
+    $("lnRecToggle").addEventListener("click", () => setTimeout(() => {
+      if (TOUCH.matches && recording()) { $("lnRecBox").open = false; showMore(false); }
+    }));
+    // El tiempo en rojo detiene; al guardarse, el celular muestra «Video listo»
+    $("lnRecTime").addEventListener("click", () => { if (recording()) $("lnRecToggle").click(); });
+  }
+
+  /* Abre Grabar en un paso (desde «Video listo» → Grabar otra toma) */
+  function openRecorder(step) {
+    showMore(true);
+    if ($("lnRecBox").open) { recStep(step); return; }
+    recStepOnOpen = step;
+    $("lnRecBox").open = true;
+  }
+
+  /* La hoja se cierra con su ✕, tocando lo oscuro de afuera o al usar un botón que hace algo (Reiniciar, Notas en orden) */
+  function bindSheet() {
+    $("lnSheetClose").addEventListener("click", () => showMore(false));
+    $("lnControls").addEventListener("click", (ev) => {
+      if (ev.target === $("lnControls") && $("lnControls").classList.contains("more-open")) showMore(false);
+    });
+    $("lnSheet").addEventListener("click", (ev) => {
+      const button = ev.target.closest("button");
+      if (TOUCH.matches && button && button.parentElement === $("lnSheet")) showMore(false);
+    });
   }
 
   /* Mientras la vista está abierta la pantalla no se apaga: tocando no se toca el celular.
@@ -1885,6 +2305,8 @@ window.Learn = (() => {
     window.addEventListener("resize", () => document.querySelectorAll("#learn details.ln-settings[open]").forEach(fitPanel));
     $("lnClose").addEventListener("click", close);
     $("lnMore").addEventListener("click", () => showMore(!$("lnControls").classList.contains("more-open")));
+    bindSheet();
+    bindRecSteps();
     $("lnStartClose").addEventListener("click", close);
     $("lnBegin").addEventListener("click", () => begin(true));
     $("lnNoMic").addEventListener("click", () => begin(false));
@@ -1913,7 +2335,9 @@ window.Learn = (() => {
       levelChoice = $("lnLevel").value;
       rebuildVisible();
       window.Library.touch();
+      syncLevelButtons();
     });
+    buildLevelButtons();
     $("lnSource").addEventListener("change", () => api().setSourceMode($("lnSource").value));
     $("lnMute").addEventListener("change", () => { if (tab) api().setTrackMuted(tab.trackId, $("lnMute").checked); });
     $("lnLatency").addEventListener("change", writeLatency);
@@ -1928,6 +2352,14 @@ window.Learn = (() => {
       try { localStorage.setItem(TOLERANCE_KEY, $("lnTolerance").value); } catch {}
     });
     $("lnMic").addEventListener("change", () => changeMic($("lnMic").value));
+    $("lnMicStart").addEventListener("change", chooseStartInput);
+    fillKeysSounds();
+    document.querySelectorAll(".ln-oct-down").forEach(b => b.addEventListener("click", () => moveOctave(-1)));
+    document.querySelectorAll(".ln-oct-up").forEach(b => b.addEventListener("click", () => moveOctave(1)));
+    document.querySelectorAll(".ln-keys-fit").forEach(b => b.addEventListener("click", () => { if (keysOn()) calibrateKeys(); }));
+    $("lnSettings").addEventListener("toggle", showDelay);
+    setKeysVolume(readNumber(KEYS_VOLUME_KEY, KEYS_VOLUME));
+    document.querySelectorAll(".ln-keys-vol").forEach(slider => slider.addEventListener("input", () => setKeysVolume(Number(slider.value))));
     $("lnAdjust").addEventListener("click", () => {
       $("lnLatency").value = (Number($("lnLatency").value) || 0) + Number($("lnAdjust").dataset.mean);
       writeLatency();
@@ -1950,14 +2382,15 @@ window.Learn = (() => {
     // En la barra de arriba: un clic salta, arrastrar elige el tramo que se repite
     const canvas = $("lnCanvas");
     const barTime = (x) => {
-      const box = progressBox({ W: canvas.getBoundingClientRect().width });
+      const r = canvas.getBoundingClientRect();
+      const box = progressBox({ W: r.width, bands: topBands(r) });
       return Math.max(0, Math.min((x - box.x) / box.w, 1)) * lastEnd;
     };
     const canvasX = (ev) => ev.clientX - canvas.getBoundingClientRect().left;
     canvas.addEventListener("pointerdown", (ev) => {
       if (!$("lnStart").hidden || !$("lnResult").hidden) return;
       const r = canvas.getBoundingClientRect();
-      const box = progressBox({ W: r.width });
+      const box = progressBox({ W: r.width, bands: topBands(r) });
       const x = ev.clientX - r.left, y = ev.clientY - r.top;
       if (y < box.y - 6 || y > box.y + box.h + 6 || x < box.x || x > box.x + box.w) return;
       drag = { a: x, b: x };
@@ -2032,6 +2465,8 @@ window.Learn = (() => {
 
   return {
     isOpen: () => open,
+    openForRecording,
+    openRecorder,
     videoBegin, videoFrame, videoEnd,
     showTabStrip,
     cameraBehind,

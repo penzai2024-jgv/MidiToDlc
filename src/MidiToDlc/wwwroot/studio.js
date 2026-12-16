@@ -30,18 +30,38 @@ window.Studio = (() => {
   const AS_IN_MIDI = "";
   const MIX_KEY = "midiToDlc.studioMix.";
   const LISTEN_S = 15;            // cuánto se oye con «Escuchar»
+  // La voz: la pista de voz del MIDI suena con voz; la sacada del audio va como una pista más
+  const VOICE_SOUND = "voice-ooh";
+  const VOICE_NAME = /voz|vocal|voice|cant|melod/i;
+  const VOICE_PROGRAMS = [52, 53, 54];
+  const VOICE_TRACK = "voz-del-audio";
+  const DRUMS_TRACK = "bateria-del-audio";
+  const STEMS_KEY = "midiToDlc.studioStems.";
+  const STEM_MAIN = 100, STEM_BACKING = 55;   // el instrumento del video encima de las demás pistas
+  const VOICE_PROGRAM = 53;
+  // La letra, como en Aprende: aparece un poco antes de cantarla y se queda un poco después
+  const LYRIC_LEAD_S = 1.2, LYRIC_HOLD_S = 2;
+  const LYRIC_TOP = 0.05;         // del alto del video: debajo de la barra de avance del juego
+  const LYRIC_SIZE = { reel: 0.055, youtube: 0.032 };   // del ancho del video
+  const LYRIC_MARGIN = 0.92;      // la línea no pasa de este ancho
 
   const $ = (id) => document.getElementById(id);
   const learn = () => window.Preview.learn;
   const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const STRING_COLORS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6"].map(token);
   const isLocal = () => ["localhost", "127.0.0.1", "[::1]", "::1"].includes(location.hostname);
+  // En el celular enlazado con el PIN también se usa, pero el video lo hace el PC; en la app sin PC, no
+  const canStudio = () => location.host !== "appassets.androidplatform.net";
+  const POLL_MS = 1000, POLL_FAILS = 5;
 
   let busy = null;                // { job, cancelled }
   let previewQueued = false;
   let neck = { center: 6 };       // el tramo del mástil que se ve en vertical
   let listening = null;           // { ctx, source, frame } mientras suena la muestra
   let listenCtx = null;
+  let extras = { songId: null, voice: [], hasVocals: false, drums: [], hasDrums: false, stems: [], lines: [] };   // la voz sacada y la letra de la canción
+  let makingVoice = false;
+  let remote = null;              // { id, final }: este navegador es el del PC que hace un video pedido desde el celular
 
   /* ---------- Datos ---------- */
   const tabs = () => learn().tabs();
@@ -220,6 +240,65 @@ window.Studio = (() => {
     const frets = visibleFrets(tab, fmt, pos, dt, first);
     drawInstrument(g, { x: 0, y: split, w: fmt.W, h: fmt.H - split }, tab, pos, frets);
     g.fillStyle = "rgba(255,255,255,.12)"; g.fillRect(0, split - 1, fmt.W, 2);
+    if (extras.lines.length && $("vsLyrics").checked) drawLyrics(g, fmt, pos);
+  }
+
+  /* ---------- La letra ---------- */
+  function lyricLines(syllables) {
+    const lines = [];
+    let line = null;
+    (syllables || []).forEach(s => {
+      if (!line) { line = { syllables: [] }; lines.push(line); }
+      if (s.w) line.syllables.push(s);
+      if (s.e) line = null;
+    });
+    return lines.filter(l => l.syllables.length).map(l => ({
+      ...l, start: l.syllables[0].t, end: Math.max(...l.syllables.map(s => s.t + s.d)),
+    }));
+  }
+
+  /* La línea que toca cantar en «t» (tiempo de la letra), o -1 entre estrofas */
+  function lyricIndex(t) {
+    const lines = extras.lines;
+    let index = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].start - LYRIC_LEAD_S <= t) index = i; else break;
+    }
+    const line = lines[index], next = lines[index + 1];
+    if (line && t > line.end + LYRIC_HOLD_S && !(next && next.start - LYRIC_LEAD_S * 2 <= t)) return -1;
+    return index;
+  }
+
+  const syllableText = (line, s, i) => s.w + (s.j || i === line.syllables.length - 1 ? "" : " ");
+
+  /* Arriba, como en Aprende: lo ya cantado en morado y la línea siguiente más tenue */
+  function drawLyrics(g, fmt, pos) {
+    const t = pos - learn().offsetS();
+    const index = lyricIndex(t);
+    if (index < 0) return;
+    const base = fmt.W * (fmt === FORMATS.reel ? LYRIC_SIZE.reel : LYRIC_SIZE.youtube);
+    const family = token("--display") || "sans-serif";
+    const drawLine = (line, y, px, weight, colorOf) => {
+      const texts = line.syllables.map((s, i) => syllableText(line, s, i));
+      g.font = `${weight} ${px}px ${family}`;
+      let total = g.measureText(texts.join("")).width;
+      if (total > fmt.W * LYRIC_MARGIN) { px = Math.floor(px * fmt.W * LYRIC_MARGIN / total); g.font = `${weight} ${px}px ${family}`; total = g.measureText(texts.join("")).width; }
+      let x = (fmt.W - total) / 2;
+      g.textAlign = "left"; g.textBaseline = "top"; g.lineJoin = "round";
+      g.lineWidth = Math.max(3, px * 0.16);
+      g.strokeStyle = "rgba(5,7,9,.9)";
+      texts.forEach((text, i) => {
+        g.strokeText(text, x, y);
+        g.fillStyle = colorOf(line.syllables[i]);
+        g.fillText(text, x, y);
+        x += g.measureText(text).width;
+      });
+      return px;
+    };
+    const top = Math.round(fmt.H * LYRIC_TOP);
+    const px = drawLine(extras.lines[index], top, Math.round(base), 700, s => s.t <= t ? "#cfb6ff" : "#ffffff");
+    const next = extras.lines[index + 1];
+    if (next) drawLine(next, top + px * 1.3, Math.round(base * 0.62), 600, () => "rgba(255,255,255,.6)");
   }
 
   /* ---------- Vista previa ---------- */
@@ -273,6 +352,7 @@ window.Studio = (() => {
   function say(text, kind) {
     $("vsMsg").textContent = text;
     $("vsMsg").className = "hint" + (kind ? " " + kind : "");
+    if (remote) report(kind === "warn" ? "error" : "working");
   }
 
   /* ---------- Audio de las notas del MIDI (sin la grabación) ---------- */
@@ -281,15 +361,16 @@ window.Studio = (() => {
   const mixKey = () => MIX_KEY + (window.Library.currentId() || "");
   const readMix = () => { try { return JSON.parse(localStorage.getItem(mixKey())) || {}; } catch { return {}; } };
   const isMain = (track) => chosenTab()?.trackId === track.id;
-  const soundKind = (t) => t.drum ? null
+  const isVoice = (t) => !t.drum && !t.bass && (VOICE_NAME.test(t.name) || VOICE_PROGRAMS.includes(t.program));
+  const soundKind = (t) => t.drum ? "drums" : isVoice(t) ? "other"
     : t.bass || (t.program >= 32 && t.program <= 39) || /baj|bass/i.test(t.name) ? "bass"
     : (t.program >= 24 && t.program <= 31) || /guit/i.test(t.name) ? "guitar" : "other";
 
   function mixOf(track) {
     const saved = readMix()[track.id] || {};
     return {
-      on: isMain(track) || (saved.on ?? !track.muted),
-      sound: saved.sound ?? AS_IN_MIDI,
+      on: isMain(track) || (saved.on ?? (track.id === DRUMS_TRACK ? !learn().allTracks().some(t => t.drum && !t.muted) : !track.muted)),
+      sound: saved.sound ?? (isVoice(track) && track.id !== VOICE_TRACK ? VOICE_SOUND : AS_IN_MIDI),
       volume: saved.volume ?? (isMain(track) ? MAIN_VOLUME : BACKING_VOLUME),
     };
   }
@@ -316,10 +397,9 @@ window.Studio = (() => {
     const sound = document.createElement("select");
     sound.setAttribute("aria-label", `Con qué instrumento suena ${track.name}`);
     const kind = soundKind(track);
-    sound.append(new Option(track.drum ? "Batería" : "Como viene en el MIDI", AS_IN_MIDI));
-    if (kind) window.Sampler.SOUNDS[kind].forEach(s => sound.append(new Option(s.label, s.id)));
+    sound.append(new Option(track.id === DRUMS_TRACK ? "Batería acústica" : "Como viene en el MIDI", AS_IN_MIDI));
+    window.Sampler.SOUNDS[kind].forEach(s => sound.append(new Option(s.label, s.id)));
     sound.value = mix.sound;
-    sound.disabled = !kind;
     sound.addEventListener("change", () => changeMix(track, { sound: sound.value }));
     const volume = document.createElement("input");
     volume.type = "range"; volume.min = "0"; volume.max = "100"; volume.value = String(mix.volume);
@@ -330,26 +410,145 @@ window.Studio = (() => {
   }
 
   function renderMix() {
-    const show = $("vsAudio").value === "midi";
-    $("vsMix").hidden = !show;
-    if (show) $("vsMixRows").replaceChildren(...learn().allTracks().map(mixRow));
+    const audio = $("vsAudio").value;
+    const midi = audio === "midi", stems = audio === "stems";
+    $("vsMix").hidden = !midi && !stems;
+    $("vsParts").hidden = !midi;
+    if (midi) $("vsMixRows").replaceChildren(...mixTracks().map(mixRow));
+    else if (stems) $("vsMixRows").replaceChildren(...(extras.stems.length ? extras.stems.map(stemRow) : [noStems()]));
+    $("vsVoice").textContent = extras.voice.length ? "Volver a sacar la voz" : "Sacar la voz del audio";
+    $("vsDrums").textContent = extras.drums.length ? "Volver a sacar la batería" : "Sacar la batería del audio";
+    $("vsVoice").disabled = $("vsDrums").disabled = makingVoice || !!busy;
+  }
+
+  /* ---------- La canción original por pistas: el volumen de cada pista separada ---------- */
+  const stemsKey = () => STEMS_KEY + (window.Library.currentId() || "");
+  const readStems = () => { try { return JSON.parse(localStorage.getItem(stemsKey())) || {}; } catch { return {}; } };
+  const stemLabel = (name) => name.replace(/\.[^.]+$/, "");
+  // La pista del instrumento del video: bass/bajo para un bajo, guitar/guitarra para lo demás
+  const isMainStem = (name) => {
+    const tab = chosenTab();
+    return !!tab && (isBass(tab) ? /bass|bajo/i : /guitar|guitarra/i).test(name);
+  };
+  const stemVolume = (name, i) => readStems()[i] ?? (isMainStem(name) ? STEM_MAIN : STEM_BACKING);
+  const stemVolumes = () => extras.stems.map(stemVolume);
+
+  function stemRow(name, i) {
+    const main = isMainStem(name);
+    const row = document.createElement("div");
+    row.className = "studio-mix-row" + (main ? " main" : "");
+    const label = document.createElement("span");
+    label.textContent = stemLabel(name) + (main ? " · el del video" : "");
+    const volume = document.createElement("input");
+    volume.type = "range"; volume.min = "0"; volume.max = "100"; volume.value = String(stemVolume(name, i));
+    volume.setAttribute("aria-label", `Volumen de ${stemLabel(name)}`);
+    volume.addEventListener("change", () => {
+      const all = readStems();
+      all[i] = Number(volume.value);
+      try { localStorage.setItem(stemsKey(), JSON.stringify(all)); } catch { /* sin espacio: vale para esta vez */ }
+    });
+    row.append(label, document.createElement("span"), volume);
+    return row;
+  }
+
+  function noStems() {
+    const p = document.createElement("p");
+    p.className = "hint";
+    p.textContent = "Esta canción no tiene pistas separadas. Sepáralas en la vista previa (Pistas) para darle volumen a cada una.";
+    return p;
+  }
+
+  /* Las pistas del MIDI y, si ya se sacó, la voz de la grabación (sus notas van en segundos del audio) */
+  function mixTracks() {
+    const toMs = (notes) => notes.map(([t, d, pitch, velocity]) => [t * 1000, d * 1000, pitch, velocity]);
+    const tracks = [...learn().allTracks()];
+    if (extras.voice.length) tracks.push({
+      id: VOICE_TRACK, name: "Voz sacada del audio", program: VOICE_PROGRAM, bass: false, drum: false, muted: false, audioTime: true,
+      notes: toMs(extras.voice),
+    });
+    if (extras.drums.length) tracks.push({
+      id: DRUMS_TRACK, name: "Batería sacada del audio", program: 0, bass: false, drum: true, muted: false, audioTime: true,
+      notes: toMs(extras.drums),
+    });
+    return tracks;
+  }
+
+  /* La voz sacada y la letra se piden una vez por canción */
+  function loadExtras() {
+    const id = window.Library.currentId();
+    if (!id) return Promise.resolve();
+    if (id === extras.songId) return extras.ready;
+    extras = { songId: id, voice: [], hasVocals: false, drums: [], hasDrums: false, stems: [], lines: [] };
+    extras.ready = fetchExtras(id);
+    return extras.ready;
+  }
+
+  async function fetchExtras(id) {
+    const [voice, lyrics] = await Promise.all([
+      fetch(`/api/songs/${id}/voice`).then(r => r.ok ? r.json() : null).catch(() => null),
+      fetch(`/api/songs/${id}/lyrics`).then(r => r.ok ? r.json() : []).catch(() => []),
+    ]);
+    if (extras.songId !== id) return;
+    extras.voice = voice?.notes || [];
+    extras.hasVocals = !!voice?.hasVocals;
+    extras.drums = voice?.drums || [];
+    extras.hasDrums = !!voice?.hasDrums;
+    extras.stems = voice?.stems || [];
+    extras.lines = lyricLines(lyrics);
+    $("vsLyricsBox").hidden = !extras.lines.length;
+    renderMix();
+    schedulePreview();
+  }
+
+  /* Saca la voz o la batería de la grabación (separándola si hace falta) y la deja como una pista más */
+  const PARTS = {
+    voice: { route: "voice", key: "voice", has: "hasVocals", name: "la voz", done: (n) => `Listo: ${n} notas de voz. Suena como «Voz sacada del audio».` },
+    drums: { route: "drums", key: "drums", has: "hasDrums", name: "la batería", done: (n) => `Listo: ${n} golpes de batería. Suena como «Batería sacada del audio».` },
+  };
+
+  async function makePart(kind) {
+    const part = PARTS[kind];
+    const id = window.Library.currentId();
+    if (!id || makingVoice) return;
+    stopListening();
+    makingVoice = true;
+    renderMix();
+    $("vsVoiceMsg").textContent = extras[part.has] || extras.stems.length
+      ? `Pasando ${part.name} a notas…`
+      : `Separando la canción y pasando ${part.name} a notas (tarda unos minutos)…`;
+    try {
+      const res = await fetch(`/api/songs/${id}/${part.route}`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `No se pudo sacar ${part.name}.`);
+      if (extras.songId === id) {
+        extras[part.key] = data.notes; extras[part.has] = true;
+        if (data.song?.stems) extras.stems = data.song.stems;
+      }
+      $("vsVoiceMsg").textContent = part.done(data.notes.length);
+    } catch (e) {
+      $("vsVoiceMsg").textContent = e.message;
+    } finally {
+      makingVoice = false;
+      renderMix();
+    }
   }
 
   /* La pista con el instrumento elegido, si se cambió */
   function soundedTrack(track, soundId) {
     const kind = soundKind(track);
-    const sound = kind && window.Sampler.SOUNDS[kind].find(s => s.id === soundId);
+    const sound = window.Sampler.SOUNDS[kind].find(s => s.id === soundId);
+    if (sound && track.drum) return { ...track, kit: sound.kit, drumMap: sound.map || null };
     return sound ? { ...track, program: sound.program, bank: sound.bank ?? 0, controls: sound.controls || null } : track;
   }
 
   /* Las pistas que suenan, desde «from»; la del video, encima de las demás */
   function midiParts(from, length) {
     const off = learn().offsetS();
-    return learn().allTracks().map(track => ({ track, mix: mixOf(track) })).filter(({ mix }) => mix.on).map(({ track, mix }) => ({
+    return mixTracks().map(track => ({ track, mix: mixOf(track) })).filter(({ mix }) => mix.on).map(({ track, mix }) => ({
       track: soundedTrack(track, mix.sound),
       volume: Math.round(MIDI_VOLUME_MAX * mix.volume / 100),
       notes: track.notes.flatMap(([ms, durMs, pitch, velocity]) => {
-        const start = ms / 1000 + off - from;
+        const start = ms / 1000 + (track.audioTime ? 0 : off) - from;
         const dur = Math.min(durMs / 1000, MAX_NOTE_S);
         if (start >= length || start + dur <= 0) return [];
         const cut = Math.max(start, 0);
@@ -399,7 +598,7 @@ window.Studio = (() => {
     const tab = chosenTab();
     const res = await fetch("/api/studio/listen", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ songId: window.Library.currentId(), audio: $("vsAudio").value, without: isBass(tab) ? "bass" : "guitar", from, length }),
+      body: JSON.stringify({ songId: window.Library.currentId(), audio: $("vsAudio").value, without: isBass(tab) ? "bass" : "guitar", stemVolumes: stemVolumes(), from, length }),
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "No se pudo preparar el audio.");
     return listenCtx.decodeAudioData(await res.arrayBuffer());
@@ -493,6 +692,7 @@ window.Studio = (() => {
   }
 
   async function make() {
+    if (!isLocal()) return makeRemote();
     stopListening();
     const tab = chosenTab();
     const songId = window.Library.currentId();
@@ -512,7 +712,7 @@ window.Studio = (() => {
       const config = await encoderConfig(fmt);
       const start = await api("/api/studio/start", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ songId, audio: $("vsAudio").value, without: isBass(tab) ? "bass" : "guitar", from, length, name: fileName(tab, fmt), fade: fmt === FORMATS.reel }),
+        body: JSON.stringify({ songId, audio: $("vsAudio").value, without: isBass(tab) ? "bass" : "guitar", stemVolumes: stemVolumes(), from, length, name: fileName(tab, fmt), fade: fmt === FORMATS.reel }),
       });
       busy.job = start.job;
       if ($("vsAudio").value === "midi") await sendMidiAudio(busy.job, from, length);
@@ -580,10 +780,125 @@ window.Studio = (() => {
   }
 
   function showDone(job, done) {
+    if (remote) report("done", { job, name: done.name });
     $("vsDone").hidden = false;
     $("vsVideo").src = `/api/studio/${job}/file`;
+    $("vsReveal").hidden = !isLocal();
     $("vsReveal").onclick = () => fetch(`/api/studio/${job}/reveal`, { method: "POST" });
-    say(`Listo: «${done.name}» quedó en Documentos\\Rocksmith CDLC\\Videos.`, "good");
+    // La app del celular sin saveVideo (versión vieja) no sabe descargar: ahí no se ofrece
+    $("vsSave").hidden = isLocal() || (window.AndroidApp && !window.AndroidApp.saveVideo);
+    $("vsSave").onclick = () => saveToPhone(job, done.name);
+    $("vsSaveMsg").hidden = true;
+    say(isLocal()
+      ? `Listo: «${done.name}» quedó en Documentos\\Rocksmith CDLC\\Videos.`
+      : `Listo: «${done.name}» quedó en el PC (Documentos\\Rocksmith CDLC\\Videos). Toca «Guardar en el celular» para tenerlo también allí.`, "good");
+  }
+
+  /* En la app del celular lo guarda ella (en Películas/MidiToDlc); en el navegador, su descarga de siempre */
+  function saveToPhone(job, name) {
+    const url = new URL(`/api/studio/${job}/file`, location.href).href;
+    const file = /\.mp4$/i.test(name) ? name : `${name}.mp4`;
+    if (window.AndroidApp?.saveVideo) { window.AndroidApp.saveVideo(url, file); return; }
+    const link = Object.assign(document.createElement("a"), { href: url, download: file });
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+
+  /* La app del celular avisa cómo le fue al guardar el video */
+  window.StudioSaved = (message, ok) => {
+    say(message, ok ? "good" : "warn");
+    // Al lado del botón: el aviso de arriba puede quedar fuera de la pantalla
+    const note = $("vsSaveMsg");
+    note.textContent = message;
+    note.hidden = false;
+    note.classList.toggle("warn", !ok);
+  };
+
+  /* ---------- Video pedido desde el celular ---------- */
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+  /* Lo que eligió la persona, para que el PC haga lo mismo */
+  function remoteParams(tab) {
+    const mix = {};
+    mixTracks().forEach(t => { mix[t.id] = mixOf(t); });
+    return { songId: window.Library.currentId(), tab: tab.key, format: $("vsFormat").value, audio: $("vsAudio").value,
+             from: startPos(), lyrics: $("vsLyrics").checked, mix, stems: Object.fromEntries(extras.stems.map((n, i) => [i, stemVolume(n, i)])) };
+  }
+
+  async function makeRemote() {
+    stopListening();
+    const tab = chosenTab();
+    if (!tab || !window.Library.currentId()) { say("Abre una canción de la biblioteca primero.", "warn"); return; }
+    busy = { job: null, remote: null, cancelled: false };
+    setBusy(true);
+    $("vsDone").hidden = true;
+    try {
+      const start = await api("/api/studio/remote", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(remoteParams(tab)),
+      });
+      busy.remote = start.id;
+      say("El PC está preparando el video…");
+      for (let fails = 0; ;) {
+        await sleep(POLL_MS);
+        if (busy.cancelled) return;
+        let status;
+        try { status = await api(`/api/studio/remote/${busy.remote}`); fails = 0; }
+        catch (e) { if (++fails >= POLL_FAILS) throw new Error("Se perdió la conexión con el PC. Revisa el Wi-Fi."); continue; }
+        $("vsProgress").value = status.progress || 0;
+        if (status.state === "done") { showDone(status.job, status); return; }
+        if (status.state === "error") throw new Error(status.message || "El PC no pudo hacer el video.");
+        say(`En el PC: ${status.message || "haciendo el video…"}`);
+      }
+    } catch (e) {
+      if (!busy.cancelled) say(e.message, "warn");
+    } finally {
+      busy = null;
+      setBusy(false);
+    }
+  }
+
+  /* El navegador sin ventana del PC avisa cómo va */
+  function report(state, extra = {}) {
+    if (!remote || remote.final) return;
+    if (state !== "working") remote.final = true;
+    fetch(`/api/studio/remote/${remote.id}/status`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ state, message: $("vsMsg").textContent, progress: Number($("vsProgress").value) || 0,
+                             job: busy?.job || "", name: "", ...extra }),
+    }).catch(() => {});
+  }
+
+  /* En el PC: abre la canción con lo que eligió el celular y hace el video como si se pidiera aquí */
+  async function runRemote(id) {
+    remote = { id, final: false };
+    try {
+      const p = await api(`/api/studio/remote/${id}/params`);
+      say("Abriendo la canción…");
+      // La biblioteca se carga sola al abrir la página: hasta que llega, la canción no se encuentra
+      for (let i = 0; i < 40 && window.Library.currentId() !== p.songId; i++) {
+        await window.Library.openById(p.songId);
+        if (window.Library.currentId() !== p.songId) await sleep(500);
+      }
+      for (let i = 0; i < 120 && !tabs().length; i++) await sleep(250);
+      if (!tabs().length) throw new Error("No se pudo abrir la canción en el PC.");
+      try {
+        localStorage.setItem(MIX_KEY + p.songId, JSON.stringify(p.mix || {}));
+        localStorage.setItem(STEMS_KEY + p.songId, JSON.stringify(p.stems || {}));
+      } catch { /* sin espacio */ }
+      $("vsFormat").value = p.format;
+      $("studio").open = true;
+      refresh();
+      $("vsInstrument").value = p.tab;
+      if ($("vsInstrument").value !== p.tab) throw new Error("Ese instrumento ya no está en la canción.");
+      $("vsAudio").value = p.audio;
+      $("vsFrom").value = String(p.from ?? "");
+      $("vsLyrics").checked = !!p.lyrics;
+      await loadExtras();
+      await make();
+    } catch (e) {
+      say(e.message, "warn");
+    }
   }
 
   function setBusy(on) {
@@ -591,7 +906,7 @@ window.Studio = (() => {
     $("vsCancel").hidden = !on;
     $("vsProgress").hidden = !on;
     $("vsProgress").value = 0;
-    ["vsInstrument", "vsFormat", "vsAudio", "vsFrom", "vsSuggest", "vsListen"].forEach(id => { $(id).disabled = on; });
+    ["vsInstrument", "vsFormat", "vsAudio", "vsFrom", "vsSuggest", "vsListen", "vsLyrics", "vsVoice", "vsDrums"].forEach(id => { $(id).disabled = on || ((id === "vsVoice" || id === "vsDrums") && makingVoice); });
     $("vsMix").inert = on;
   }
 
@@ -599,23 +914,25 @@ window.Studio = (() => {
     if (!busy) return;
     busy.cancelled = true;
     if (busy.job) fetch(`/api/studio/${busy.job}`, { method: "DELETE" }).catch(() => {});
+    if (busy.remote) fetch(`/api/studio/remote/${busy.remote}`, { method: "DELETE" }).catch(() => {});
     say("Se canceló el video.");
   }
 
   /* ---------- Pantalla ---------- */
   function refresh() {
     const songOpen = !$("previewBlock").hidden && tabs().length > 0;
-    $("studio").hidden = !isLocal() || !songOpen;
+    $("studio").hidden = !canStudio() || !songOpen;
     if ($("studio").hidden) return;
     fillInstruments();
     $("vsFromBox").hidden = format() !== FORMATS.reel;
     if ($("vsFrom").value === "" && chosenTab()) $("vsFrom").value = suggestStart(chosenTab());
     renderMix();
+    loadExtras();
     if ($("studio").open) schedulePreview();
   }
 
   function init() {
-    if (!$("studio") || !isLocal()) return;
+    if (!$("studio") || !canStudio()) return;
     new MutationObserver(refresh).observe($("previewBlock"), { attributes: true, attributeFilter: ["hidden"] });
     new MutationObserver(refresh).observe($("pvArrs"), { childList: true });
     $("studio").addEventListener("toggle", refresh);
@@ -631,8 +948,14 @@ window.Studio = (() => {
     $("vsMix").addEventListener("change", stopListening);
     $("studio").addEventListener("toggle", () => { if (!$("studio").open) stopListening(); });
     $("vsMake").addEventListener("click", make);
+    $("vsVoice").addEventListener("click", () => makePart("voice"));
+    $("vsDrums").addEventListener("click", () => makePart("drums"));
+    $("vsInstrument").addEventListener("change", renderMix);
+    $("vsLyrics").addEventListener("change", schedulePreview);
     $("vsCancel").addEventListener("click", cancel);
     refresh();
+    const asked = new URLSearchParams(location.search).get("estudio");
+    if (asked && isLocal() && /^[0-9a-f]{32}$/.test(asked)) runRemote(asked);
   }
 
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();

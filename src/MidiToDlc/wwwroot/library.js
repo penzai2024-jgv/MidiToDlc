@@ -284,7 +284,11 @@ window.Library = (() => {
     const box = $("libList");
     $("libEmpty").hidden = songs.length > 0;
     $("libTools").hidden = songs.length < 2;
-    box.replaceChildren(...sortedSongs().map(song => {
+    const list = sortedSongs();
+    // Hay canciones pero la búsqueda no encuentra ninguna: decirlo, en vez de dejar la lista en blanco
+    $("libNone").hidden = !(songs.length && !list.length);
+    $("libNoneWords").textContent = $("libFilter").value.trim();
+    box.replaceChildren(...list.map(song => {
       const row = document.createElement("div");
       row.className = "lib-row" + (song.id === current?.id ? " open" : "");
       const info = document.createElement("div");
@@ -313,11 +317,86 @@ window.Library = (() => {
       open.addEventListener("click", () => openSong(song));
       const actions = document.createElement("div");
       actions.className = "lib-actions";
-      actions.append(open, editButton(song), driveButton(song), infoButton(song), deleteButton(song));
+      const edit = editButton(song), remove = deleteButton(song);
+      actions.append(open, edit, driveButton(song), infoButton(song), remove);
       row.append(thumb(song.artName ? `/api/songs/${song.id}/files/art` : null), info, actions);
+      // En el celular toda la tarjeta se toca y abre la hoja de la canción
+      row.addEventListener("click", (ev) => {
+        if (!TOUCH.matches || ev.target.closest("button, a, input, select, textarea, label, .lib-edit")) return;
+        showSongSheet(song, { edit, remove });
+      });
       if (editing?.id === song.id) row.append(editPanel(song));
       return row;
     }));
+  }
+
+  /* ---------- Hoja de la canción (celular) ---------- */
+  const TOUCH = matchMedia("(pointer: coarse)");
+  const OPEN_WAIT_MS = 20000, OPEN_POLL_MS = 120;
+  let sheet = null;   // { song, edit, remove } de la canción que muestra la hoja
+
+  function showSongSheet(song, buttons) {
+    sheet = { song, ...buttons };
+    $("songSheetTitle").textContent = songName(song);
+    $("songSheetSub").textContent = rowInfo(song);
+    $("songSheetMsg").textContent = "";
+    sheetBusy(false);
+    $("songSheet").hidden = false;
+    $("songPractice").focus();
+  }
+
+  function hideSongSheet() { $("songSheet").hidden = true; sheet = null; }
+
+  function sheetBusy(on) {
+    ["songPractice", "songAcoustic", "songStudy", "songRecord", "songEdit", "songDelete"].forEach(id => { $(id).disabled = on; });
+  }
+
+  /* Abre la canción (si no está abierta) y, ya cargada, hace lo que se pidió: practicar, estudiar o grabar */
+  async function runWithSong(action) {
+    const song = sheet?.song;
+    if (!song) return;
+    const ready = () => !loading && current?.id === song.id && !$("learnOpen").disabled;
+    if (!ready()) {
+      sheetBusy(true);
+      $("songSheetMsg").textContent = `Abriendo «${songName(song)}»…`;
+      if (current?.id !== song.id) await openSong(song);
+      const until = performance.now() + OPEN_WAIT_MS;
+      while (!ready() && performance.now() < until) await new Promise(r => setTimeout(r, OPEN_POLL_MS));
+      if (!ready()) {
+        sheetBusy(false);
+        $("songSheetMsg").textContent = "No se pudo abrir la canción. ¿Se cerró MidiToDlc en el PC?";
+        return;
+      }
+    }
+    hideSongSheet();
+    action();
+  }
+
+  function bindSongSheet() {
+    $("songSheetClose").addEventListener("click", hideSongSheet);
+    $("songSheet").addEventListener("click", (ev) => { if (ev.target === $("songSheet")) hideSongSheet(); });
+    $("songPractice").addEventListener("click", () => runWithSong(() => $("learnOpen").click()));
+    $("songAcoustic").addEventListener("click", () => runWithSong(() => $("acousticOpen").click()));
+    $("songStudy").addEventListener("click", () => runWithSong(() => $("studyOpen").click()));
+    $("songRecord").addEventListener("click", () => runWithSong(() => window.Learn.openForRecording()));
+    $("songEdit").addEventListener("click", () => { const b = sheet?.edit; hideSongSheet(); b?.click(); });
+    $("songDelete").addEventListener("click", () => { const b = sheet?.remove; hideSongSheet(); b?.click(); });
+    document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !$("songSheet").hidden) hideSongSheet(); });
+  }
+
+  /* Ordenar con fichas (celular): las mismas opciones de la lista #libSort */
+  function buildSortChips() {
+    $("libChips").replaceChildren(...[...$("libSort").options].map(o => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn mini"; b.dataset.value = o.value;
+      b.textContent = o.value === "created" ? "Nuevas" : o.textContent;
+      b.addEventListener("click", () => { $("libSort").value = o.value; $("libSort").dispatchEvent(new Event("change")); });
+      return b;
+    }));
+    syncSortChips();
+  }
+  function syncSortChips() {
+    [...$("libChips").children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.value === $("libSort").value)));
   }
 
   async function refresh() {
@@ -714,12 +793,16 @@ window.Library = (() => {
     $("libNew").addEventListener("click", () => { save(); location.reload(); });
     try { $("libSort").value = localStorage.getItem(SORT_KEY) || "recent"; } catch {}
     if (!$("libSort").value) $("libSort").value = "recent";
+    buildSortChips();
+    bindSongSheet();
     $("libSort").addEventListener("change", () => {
+      syncSortChips();
       try { localStorage.setItem(SORT_KEY, $("libSort").value); } catch {}
       render();
       if ($("psarcBox").open) psarcSearch().catch(() => {});
     });
     $("libFilter").addEventListener("input", render);
+    $("libNoneClear").addEventListener("click", () => { $("libFilter").value = ""; render(); $("libFilter").focus(); });
     refresh().catch(() => setStatus("No se pudo leer la biblioteca.", "warn"));
     const search = () => psarcSearch().catch(() => { $("psarcInfo").textContent = "No se pudo buscar. ¿Se cerró MidiToDlc?"; });
     $("psarcBox").addEventListener("toggle", () => { if ($("psarcBox").open) search(); });

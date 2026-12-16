@@ -162,6 +162,15 @@ let separateAll (audioPath: string) (outDir: string) (log: string -> unit) : Asy
                   stem.Name, stem.Value.GetString() ]
     }
 
+/// Pasa a notas una pista ya separada ("--voice" o "--drums"): [inicio s, duración s, nota, fuerza] en el tiempo del audio.
+let transcribeStem (mode: string) (stemPath: string) (log: string -> unit) : Async<float[][]> =
+    async {
+        use! doc = runScript "audio2midi.py" [ stemPath; Path.GetTempPath(); mode ] "Pasar la pista a notas" log
+        return
+            [| for n in doc.RootElement.GetProperty("notes").EnumerateArray() ->
+                   [| for v in n.EnumerateArray() -> v.GetDouble() |] |]
+    }
+
 /// Calcula la imagen de calor (una fila por semitono) de una pista para el editor de notas.
 let heatMap (audioPath: string) (outPath: string) (log: string -> unit) : Async<unit> =
     async {

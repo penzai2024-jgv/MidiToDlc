@@ -120,3 +120,44 @@
   .st-head, .st-badges { padding-left: 16px; padding-right: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .st-toast, .st-bar::before { transition: none; } }
+
+/* Celular (una mano): la ruta de misiones en lista y la misión en su propia pantalla */
+.st-back, .st-go { display: none; }
+@media (pointer: coarse) {
+  .study { overflow: hidden; background: #0c0d10; }
+  .st-head { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 2px 4px; padding: 6px 12px 10px 4px; border-bottom: 1px solid #2a2e37; }
+  #stClose { grid-row: 1 / 3; width: 48px; height: 48px; min-width: 0; padding: 0; border: 0; background: none; font-size: 0; color: var(--ink-2); }
+  #stClose::before { content: "←"; font-size: 22px; }
+  .st-title { min-width: 0; }
+  .st-title h2 { font: 800 18px var(--ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .st-title p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .st-stats { grid-column: 2; gap: 12px; }
+  .st-stats div { flex-direction: row; align-items: baseline; gap: 4px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+  .st-stats b { font: 700 13px var(--ui); color: var(--ink); }
+  .st-arr { grid-column: 2; }
+  .st-arr select { min-height: 40px; }
+  .st-badges { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 8px 16px; }
+  .st-badges > * { flex: none; }
+  .st-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .st-path { display: grid; align-content: start; gap: 8px; flex: 1; overflow-y: auto; overscroll-behavior: contain; border: 0; padding: 12px 16px; }
+  .st-step { width: auto; margin: 0; }
+  .st-step::after { display: none; }
+  .st-card { min-height: 64px; padding: 12px 14px; border-radius: 14px; background: #15171c; border-color: #2a2e37; }
+  .st-card b { font-size: 16px; }
+  .st-card small { font-size: 13px; }
+  .st-step.current .st-card { background: var(--tap); border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) inset; }
+  .st-num { width: 32px; height: 32px; }
+  .st-go { display: block; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid #2a2e37; background: #0c0d10; }
+  .st-go .btn { width: 100%; height: 56px; border-radius: 14px; font: 700 16px var(--ui); text-transform: none; letter-spacing: 0; }
+  .st-stage { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 8px 16px calc(24px + env(safe-area-inset-bottom)); }
+  .st-back { display: block; align-self: flex-start; min-height: 48px; padding: 0 16px; border: 0; background: none; color: var(--ink-2); font: 600 15px var(--ui); }
+  /* Ruta: lista + «Continuar». Misión: solo la misión, con «← Ruta» arriba */
+  .study[data-view="route"] :is(.st-stage, .st-back) { display: none; }
+  .study[data-view="mission"] :is(.st-path, .st-go, .st-badges, .st-arr, .st-stats) { display: none; }
+  .st-stage-body .btn { min-height: 48px; }
+  .study :is(h2, h3, h4, .btn, .st-badge) { text-transform: none; letter-spacing: 0; }
+  .st-stage-head h3 { font: 800 22px var(--ui); }
+  /* En la misión la única flecha es «← Ruta»: salir se hace desde la ruta */
+  .study[data-view="mission"] #stClose { display: none; }
+  .study[data-view="mission"] .st-head { grid-template-columns: minmax(0, 1fr); padding-left: 16px; }
+}

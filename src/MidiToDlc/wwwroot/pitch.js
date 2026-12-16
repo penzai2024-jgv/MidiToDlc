@@ -11,6 +11,8 @@
   const ONSET_RATIO = 1.5, ONSET_HISTORY = 8, ONSET_GAP_S = 0.06;
   const CHROMA_MIN_FREQ = 70, CHROMA_MAX_FREQ = 5000;
   const PEAK_FLOOR = 0.03, PEAK_TOLERANCE = 0.4;
+  // Para acordes enteros de guitarra: los armónicos altos (cuerdas brillantes, micrófono de celular) pesan menos
+  const STRUM_MAX_FREQ = 1600, STRUM_FLOOR = 0.05, STRUM_FULL_FREQ = 200;
 
   class FFT {
     constructor(size) {
@@ -56,8 +58,10 @@
   const hann = Float64Array.from({ length: SPECTRUM_SIZE }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (SPECTRUM_SIZE - 1)));
 
   class PitchTracker {
-    constructor(sampleRate) {
+    /* strums: se escuchan acordes rasgueados de una guitarra que puede estar algo desafinada */
+    constructor(sampleRate, { strums = false } = {}) {
       this.sampleRate = sampleRate;
+      this.strums = strums;
       this.ring = new Float32Array(SPECTRUM_SIZE);
       this.head = 0;
       this.blocks = 0;
@@ -150,29 +154,41 @@
 
     /* Cuánto suena cada una de las 12 notas, sin importar la octava: por picos, para no confundir vecinas */
     chroma() {
-      const { re, im, ring, magnitude, sampleRate } = this;
+      const { re, im, ring, magnitude, sampleRate, strums } = this;
+      const floor = strums ? STRUM_FLOOR : PEAK_FLOOR;
       for (let i = 0; i < SPECTRUM_SIZE; i++) {
         re[i] = ring[(this.head + i) % SPECTRUM_SIZE] * hann[i];
         im[i] = 0;
       }
       fft.run(re, im);
       const low = Math.ceil(CHROMA_MIN_FREQ * SPECTRUM_SIZE / sampleRate);
-      const high = Math.min(Math.floor(CHROMA_MAX_FREQ * SPECTRUM_SIZE / sampleRate), SPECTRUM_SIZE / 2 - 2);
+      const high = Math.min(Math.floor((strums ? STRUM_MAX_FREQ : CHROMA_MAX_FREQ) * SPECTRUM_SIZE / sampleRate), SPECTRUM_SIZE / 2 - 2);
       let top = 0;
       for (let i = low - 1; i <= high + 1; i++) {
         magnitude[i] = Math.hypot(re[i], im[i]);
         top = Math.max(top, magnitude[i]);
       }
-      const notes = new Float64Array(12);
+      const peaks = [];
+      let sin = 0, cos = 0;
       for (let i = low; i <= high; i++) {
         const m = magnitude[i];
-        if (m < top * PEAK_FLOOR || m <= magnitude[i - 1] || m < magnitude[i + 1]) continue;
+        if (m < top * floor || m <= magnitude[i - 1] || m < magnitude[i + 1]) continue;
         const a = Math.log(magnitude[i - 1] + 1e-12), b = Math.log(m + 1e-12), c = Math.log(magnitude[i + 1] + 1e-12);
         const curve = a + c - 2 * b;
         const bin = i + (curve < 0 ? (a - c) / (2 * curve) : 0);
-        const midi = 69 + 12 * Math.log2(bin * sampleRate / SPECTRUM_SIZE / 440);
-        const nearest = Math.round(midi);
-        if (Math.abs(midi - nearest) <= PEAK_TOLERANCE) notes[nearest % 12] += Math.sqrt(m);
+        const freq = bin * sampleRate / SPECTRUM_SIZE;
+        const midi = 69 + 12 * Math.log2(freq / 440);
+        const weight = Math.sqrt(m) * (strums ? Math.min(1, STRUM_FULL_FREQ / freq) : 1);
+        peaks.push({ midi, weight });
+        sin += weight * Math.sin(2 * Math.PI * midi);
+        cos += weight * Math.cos(2 * Math.PI * midi);
+      }
+      // Cuánto está corrida toda la guitarra respecto a La 440, para no repartir cada nota entre dos vecinas
+      const shift = strums ? Math.atan2(sin, cos) / (2 * Math.PI) : 0;
+      const notes = new Float64Array(12);
+      for (const { midi, weight } of peaks) {
+        const nearest = Math.round(midi - shift);
+        if (Math.abs(midi - shift - nearest) <= PEAK_TOLERANCE) notes[nearest % 12] += weight;
       }
       return notes;
     }
@@ -407,7 +423,92 @@
     }
   }
 
-  Object.assign(window, { PitchTracker, NoteJudge });
+  /* Califica un teclado MIDI: cada tecla dice su nota exacta y cuándo se tocó, así que no hay nada que adivinar.
+     Vale la misma nota en cualquier octava, porque un teclado corto no cubre el registro del instrumento. */
+  const classOf = (pitch) => ((pitch % OCTAVE) + OCTAVE) % OCTAVE;
+  const classesOf = (gem) => [...new Set(gem.pitches.map(classOf))];
+  const enough = (gem, count) => count >= Math.ceil(classesOf(gem).length * CHORD_SHARE);
+
+  class KeyJudge extends NoteJudge {
+    reset(fromPos, toPos = Infinity) {
+      super.reset(fromPos, toPos);
+      this.gems.forEach(g => { if (g.state === "pending") g.got = null; });
+    }
+
+    /* Da por falladas las que ya pasaron */
+    tick(pos, rate) {
+      const late = (this.hitWindow + DECIDE_S) * rate;
+      for (let gem = this.current(); gem && pos > gem.t + late; gem = this.current()) {
+        if (gem.got) gem.partial = true;
+        gem.state = "miss";
+        gem.reason = gem.offMs != null ? "timing" : gem.wrong != null || gem.partial ? "wrong" : "silent";
+        this.record(gem);
+      }
+    }
+
+    /* pos: el segundo de la canción en que se tocó la tecla */
+    press(pitch, pos, rate) {
+      this.tick(pos, rate);
+      const window = this.hitWindow * rate, reach = window + DECIDE_S * rate;
+      const key = classOf(pitch);
+      const away = (g) => Math.abs(g.t - pos);
+      const nearest = (list) => list.reduce((a, b) => !a || away(b) < away(a) ? b : a, null);
+      const near = this.gems.filter(g => g.state === "pending" && away(g) <= reach);
+      const inTime = near.filter(g => away(g) <= window);
+      const fits = (g) => classesOf(g).includes(key) && !g.got?.has(key);
+
+      const gem = nearest(inTime.filter(fits));
+      if (gem) {
+        gem.got = gem.got || new Map();
+        gem.got.set(key, pos);
+        if (!enough(gem, gem.got.size)) return;
+        gem.state = "hit";
+        gem.hitAt = performance.now();
+        gem.wrong = null;
+        gem.partial = false;
+        // Un acorde se mide desde su primera tecla, como el rasgueo
+        gem.errorMs = (Math.min(...gem.got.values()) - gem.t) / rate * 1000;
+        this.record(gem);
+        return;
+      }
+      // Las teclas que sobran de un acorde que ya se dio por bueno
+      if (this.gems.some(g => g.state === "hit" && g.pitches.length > 1 && away(g) <= window && classesOf(g).includes(key))) return;
+      const untimely = nearest(near.filter(g => g.pitches.length === 1 && fits(g)));
+      if (untimely) { untimely.offMs = (pos - untimely.t) / rate * 1000; return; }
+      const missed = nearest(inTime);
+      if (!missed) return;
+      if (missed.pitches.length > 1) missed.partial = true;
+      else missed.wrong = pitch;
+    }
+
+    beginWait(gem) {
+      super.beginWait(gem);
+      gem.got = null;
+    }
+
+    /* Modo espérame. held: las notas que están abajo en este momento */
+    pressWaiting(gem, pitch, held) {
+      const classes = classesOf(gem);
+      const right = classes.includes(classOf(pitch));
+      if (right && enough(gem, new Set(held.map(classOf).filter(c => classes.includes(c))).size)) {
+        gem.state = "hit";
+        gem.hitAt = performance.now();
+        gem.wrong = null;
+        gem.partial = false;
+        this.record(gem);
+        return;
+      }
+      if (right) return;   // va armando el acorde
+      if (gem.pitches.length > 1) gem.partial = true;
+      else gem.wrong = pitch;
+      if (!gem.retried) this.stats.retries++;
+      gem.retried = true;
+      this.stats.streak = 0;
+      this.onWrong?.(gem);
+    }
+  }
+
+  Object.assign(window, { PitchTracker, NoteJudge, KeyJudge });
   NoteJudge.multiplier = multiplier;
   NoteJudge.MILESTONES = MILESTONES;
   NoteJudge.PERFECT_MS = PERFECT_S * 1000;
