@@ -170,8 +170,41 @@
     dlg.showModal();
   }
 
+  /* ---------- Beta: reportar un fallo o una idea por correo ---------- */
+  function openFeedback() {
+    const dlg = document.getElementById("lanDlg");
+    if (!dlg) return;
+    const body = document.createElement("div");
+    body.className = "pc-connect";
+    const version = window.AndroidApp.appVersion?.() || "";
+    body.innerHTML = `
+      <p class="pc-lead">Cuéntanos qué falló o qué te gustaría. Se abre tu correo con el mensaje listo: lo revisas y lo envías tú.</p>
+      <form id="fbForm" class="pc-form">
+        <div><label class="f" for="fbKind">Tipo</label>
+          <select id="fbKind"><option value="fallo">Algo falló</option><option value="mejora">Idea o mejora</option></select></div>
+        <div><label class="f" for="fbText">¿Qué pasó o qué propones?</label>
+          <textarea id="fbText" rows="6" maxlength="4000" required placeholder="Qué hacías, qué esperabas y qué pasó. Si es una canción, dí cuál."></textarea></div>
+        <button class="btn go" type="submit">Abrir el correo</button>
+      </form>
+      <p class="hint pc-back">Se agregan la versión de la app${version ? ` (${version.replace(/[<>&"]/g, "")})` : ""} y el modelo del celular, nada más. Para volver usa Atrás.</p>`;
+    body.querySelector("#fbForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      window.AndroidApp.sendFeedback(body.querySelector("#fbKind").value, body.querySelector("#fbText").value);
+      dlg.close();
+    });
+    document.getElementById("lanTitle").textContent = "Reportar fallo o idea";
+    document.getElementById("lanBody").replaceChildren(body);
+    dlg.showModal();
+  }
+
   function init() {
     const head = document.querySelector("#library .lib-head");
+    if (head && window.AndroidApp.sendFeedback) {
+      const fb = Object.assign(document.createElement("button"), { type: "button", className: "btn mini", textContent: "🐞 Reportar" });
+      fb.title = "Envía un fallo o una idea a quien hace la app";
+      fb.addEventListener("click", openFeedback);
+      head.append(fb);
+    }
     if (head && window.AndroidApp.connectPc) {
       const admin = Object.assign(document.createElement("button"), { type: "button", className: "btn mini", textContent: "Admin · PC" });
       admin.title = "Conecta con el PC por Wi-Fi para crear canciones y videos desde el celular";

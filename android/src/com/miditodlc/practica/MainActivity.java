@@ -93,6 +93,11 @@ public class MainActivity extends Activity {
     private static final String VIDEO_FOLDER = "MidiToDlc";
     private static final Pattern UNSAFE_NAME = Pattern.compile("[\\\\/:*?\"<>|\\p{Cntrl}]+");
     private static final int TIMEOUT_MS = 20000;
+    // Beta: los fallos y las ideas llegan por correo a quien hace la app (destinatario fijo, la página no lo elige)
+    private static final String FEEDBACK_EMAIL = "penzai2024@gmail.com";
+    // Un paquete .mtd normal pesa pocas decenas de MB: más que esto se rechaza para no llenar el celular
+    private static final long MAX_PACKAGE_BYTES = 600L * 1024 * 1024;
+    private static final int MAX_PACKAGE_FILES = 500;
 
     private WebView web;
     private File songsDir;
@@ -596,12 +601,23 @@ public class MainActivity extends Activity {
         tmp.mkdirs();
         try (ZipInputStream zip = new ZipInputStream(new FilterInputStream(raw) { @Override public void close() { } })) {
             ZipEntry e;
+            long total = 0;
+            int count = 0;
+            byte[] buf = new byte[64 * 1024];
             while ((e = zip.getNextEntry()) != null) {
                 String name = e.getName();
                 if (e.isDirectory() || name.contains("..") || name.startsWith("/") || name.contains("\\")) continue;
+                if (++count > MAX_PACKAGE_FILES) throw new IOException("demasiados archivos");
                 File out = new File(tmp, name);
                 out.getParentFile().mkdirs();
-                try (OutputStream o = new FileOutputStream(out)) { copy(zip, o); }
+                try (OutputStream o = new FileOutputStream(out)) {
+                    int n;
+                    while ((n = zip.read(buf)) > 0) {
+                        total += n;
+                        if (total > MAX_PACKAGE_BYTES) throw new IOException("paquete demasiado grande");
+                        o.write(buf, 0, n);
+                    }
+                }
             }
             String id = new JSONObject(readText(new File(tmp, "song.json"))).getString("id");
             if (!SAFE_ID.matcher(id).matches()) throw new IOException("id inválido");
@@ -709,6 +725,36 @@ public class MainActivity extends Activity {
             main.post(() -> {
                 prefs().edit().clear().apply();
                 CookieManager.getInstance().removeAllCookies(null);
+            });
+        }
+
+        /** Versión de la app, para mostrarla y ponerla en los reportes */
+        @JavascriptInterface
+        public String appVersion() {
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        /** Abre el correo del celular con el reporte listo; el usuario lo revisa y decide si lo envía */
+        @JavascriptInterface
+        public void sendFeedback(String kind, String text) {
+            String what = "mejora".equals(kind) ? "Idea o mejora" : "Fallo";
+            String body = (text == null ? "" : text.trim()) + "\n\n---\nApp: " + appVersion()
+                + "\nAndroid: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"
+                + "\nCelular: " + Build.MANUFACTURER + " " + Build.MODEL;
+            Intent mail = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"));
+            mail.putExtra(Intent.EXTRA_EMAIL, new String[] { FEEDBACK_EMAIL });
+            mail.putExtra(Intent.EXTRA_SUBJECT, "[MidiToDlc beta] " + what);
+            mail.putExtra(Intent.EXTRA_TEXT, body);
+            main.post(() -> {
+                try {
+                    startActivity(Intent.createChooser(mail, "Enviar el reporte con…"));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "No hay app de correo. Escribe a " + FEEDBACK_EMAIL, Toast.LENGTH_LONG).show();
+                }
             });
         }
 

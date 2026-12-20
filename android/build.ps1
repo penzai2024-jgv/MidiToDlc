@@ -3,7 +3,8 @@
 #   .\android\build.ps1            deja el APK en android\build\MidiToDlc-Practica.apk
 #   .\android\build.ps1 -Install   además lo instala en el celular conectado por USB
 #   .\android\build.ps1 -Debug     versión de prueba, que se puede inspeccionar desde el PC
-param([switch]$Install, [switch]$Debug)
+# Cada versión que se reparte sube -VersionCode: Android solo actualiza encima si el número es mayor.
+param([switch]$Install, [switch]$Debug, [string]$VersionName = "1.1.0-beta.1", [int]$VersionCode = 2)
 $ErrorActionPreference = "Stop"
 
 $here = $PSScriptRoot
@@ -44,7 +45,7 @@ Write-Host "2/7 Recursos"
 Invoke-Tool "$bt\aapt2.exe" @("compile", "--dir", "$here\res", "-o", "$out\res.zip")
 $debugArgs = if ($Debug) { @("--debug-mode") } else { @() }
 Invoke-Tool "$bt\aapt2.exe" (@("link", "-o", "$out\base.apk", "-I", $androidJar, "--manifest", "$here\AndroidManifest.xml",
-    "--min-sdk-version", "26", "--target-sdk-version", "35", "--version-code", "1", "--version-name", "1.0",
+    "--min-sdk-version", "26", "--target-sdk-version", "35", "--version-code", "$VersionCode", "--version-name", $VersionName,
     "$out\res.zip") + $debugArgs)
 
 Write-Host "3/7 Java"
