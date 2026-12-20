@@ -183,7 +183,7 @@
         <div><label class="f" for="fbKind">Tipo</label>
           <select id="fbKind"><option value="fallo">Algo falló</option><option value="mejora">Idea o mejora</option></select></div>
         <div><label class="f" for="fbText">¿Qué pasó o qué propones?</label>
-          <textarea id="fbText" rows="6" maxlength="4000" required placeholder="Qué hacías, qué esperabas y qué pasó. Si es una canción, dí cuál."></textarea></div>
+          <textarea id="fbText" rows="6" maxlength="4000" required placeholder="Qué hacías, qué esperabas y qué pasó. Si es una canción, di cuál."></textarea></div>
         <button class="btn go" type="submit">Abrir el correo</button>
       </form>
       <p class="hint pc-back">Se agregan la versión de la app${version ? ` (${version.replace(/[<>&"]/g, "")})` : ""} y el modelo del celular, nada más. Para volver usa Atrás.</p>`;
