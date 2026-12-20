@@ -1,8 +1,10 @@
 // App de práctica del celular (MidiToDlc Práctica): la misma página, sin el PC.
 // La app Android sirve las lecturas (GET) desde los paquetes .mtd; lo que la página le pediría calcular o guardar
 // al PC se responde aquí con lo que ya viene calculado en el paquete. En el PC este archivo no hace nada.
+// La versión web (iPhone) pone su propio window.AndroidApp en web-app.js y sirve las lecturas con sw.js.
 (() => {
-  if (location.host !== "appassets.androidplatform.net" || !window.AndroidApp) return;
+  const web = !!window.AndroidApp?.web;
+  if (!window.AndroidApp || (!web && location.host !== "appassets.androidplatform.net")) return;
   document.documentElement.classList.add("offline-app");
 
   const PC_ONLY = "Esto se hace en el PC. Cámbialo allá y vuelve a enviar la canción al celular.";
@@ -218,7 +220,9 @@
       head.append(btn);
     }
     const empty = document.getElementById("libEmpty");
-    if (empty) empty.textContent = "Todavía no hay canciones. En el PC abre una y toca «📲 Enviar al celular» con el cable conectado, o importa un archivo .mtd.";
+    if (empty) empty.textContent = web
+      ? "Todavía no hay canciones. Pide un archivo .mtd a quien tiene MidiToDlc en el PC (por WhatsApp, Drive, correo…) y tócalo en «Importar canción»."
+      : "Todavía no hay canciones. En el PC abre una y toca «📲 Enviar al celular» con el cable conectado, o importa un archivo .mtd.";
     document.getElementById("library")?.removeAttribute("hidden");
   }
 
