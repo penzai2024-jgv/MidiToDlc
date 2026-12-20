@@ -21,3 +21,6 @@ TEST/
 
 # APK de práctica (se arma con android/build.ps1)
 android/build/
+
+# Versión web para iPhone (se arma con web/build.ps1)
+web/build/

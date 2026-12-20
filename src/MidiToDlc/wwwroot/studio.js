@@ -51,7 +51,7 @@ window.Studio = (() => {
   const STRING_COLORS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6"].map(token);
   const isLocal = () => ["localhost", "127.0.0.1", "[::1]", "::1"].includes(location.hostname);
   // En el celular enlazado con el PIN también se usa, pero el video lo hace el PC; en la app sin PC, no
-  const canStudio = () => location.host !== "appassets.androidplatform.net";
+  const canStudio = () => location.host !== "appassets.androidplatform.net" && !window.AndroidApp?.web;
   const POLL_MS = 1000, POLL_FAILS = 5;
 
   let busy = null;                // { job, cancelled }
