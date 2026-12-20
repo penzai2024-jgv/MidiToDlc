@@ -63,18 +63,28 @@ Write-Host ("Sitio listo: {0} ({1:N1} MB)" -f $out, $size)
 if ($Publish) {
     Write-Host "4/4 Subir a gh-pages"
     $pages = Join-Path $here "build\gh-pages"
-    if (Test-Path $pages) { git -C $repo worktree remove --force $pages 2>$null; Remove-Item $pages -Recurse -Force -ErrorAction SilentlyContinue }
-    git -C $repo fetch -q origin gh-pages 2>$null
+    # git avisa cosas por stderr aunque todo salga bien: aquí manda el código de salida
     $ErrorActionPreference = "Continue"
-    if (git -C $repo ls-remote --heads origin gh-pages) { git -C $repo worktree add -q -B gh-pages $pages origin/gh-pages }
-    else { git -C $repo worktree add -q --orphan -b gh-pages $pages }
-    $ErrorActionPreference = "Stop"
+    function Invoke-Git([string[]]$arguments) {
+        git @arguments 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch "^warning: .*(LF|CRLF)" }
+        if ($LASTEXITCODE -ne 0) { throw "Falló: git $($arguments -join ' ')" }
+    }
+    if (Test-Path $pages) { git -C $repo worktree remove --force $pages 2>&1 | Out-Null; Remove-Item $pages -Recurse -Force -ErrorAction SilentlyContinue }
+    git -C $repo worktree prune 2>&1 | Out-Null
+    # La primera vez la rama gh-pages no existe y se crea vacía
+    if (git -C $repo ls-remote --heads origin gh-pages) {
+        Invoke-Git @("-C", $repo, "fetch", "-q", "origin", "gh-pages")
+        Invoke-Git @("-C", $repo, "worktree", "add", "-q", "-B", "gh-pages", $pages, "origin/gh-pages")
+    } else {
+        git -C $repo branch -D gh-pages 2>&1 | Out-Null
+        Invoke-Git @("-C", $repo, "worktree", "add", "-q", "--orphan", "-b", "gh-pages", $pages)
+    }
     Get-ChildItem $pages -Force | Where-Object Name -ne ".git" | Remove-Item -Recurse -Force
     Copy-Item "$out\*" $pages -Recurse -Force
     Copy-Item "$out\.nojekyll" $pages -Force
-    git -C $pages add -A
-    git -C $pages commit -q -m "Versión web $Version"
-    git -C $pages push -q origin gh-pages
-    git -C $repo worktree remove --force $pages
+    Invoke-Git @("-C", $pages, "add", "-A")
+    Invoke-Git @("-C", $pages, "commit", "-q", "-m", "Versión web $Version")
+    Invoke-Git @("-C", $pages, "push", "-q", "origin", "gh-pages")
+    Invoke-Git @("-C", $repo, "worktree", "remove", "--force", $pages)
     Write-Host "Publicado en gh-pages"
 }
